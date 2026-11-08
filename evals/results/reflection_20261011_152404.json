@@ -1,0 +1,956 @@
+{
+  "mode": "reflection",
+  "golden_items": 57,
+  "max_reflections_off": 0,
+  "max_reflections_on": 2,
+  "avg_reflections_on": 1.44,
+  "aggregate_reflection_off": {
+    "context_relevance": 0.051,
+    "groundedness": 0.732,
+    "answer_relevance": 0.304,
+    "hallucination_rate": 0.268,
+    "refusal_accuracy": 0.0,
+    "n_scored": 46,
+    "n_unanswerable": 8,
+    "n_errors": 3
+  },
+  "aggregate_reflection_on": {
+    "context_relevance": 0.041,
+    "groundedness": 0.762,
+    "answer_relevance": 0.366,
+    "hallucination_rate": 0.238,
+    "refusal_accuracy": 0.0,
+    "n_scored": 41,
+    "n_unanswerable": 8,
+    "n_errors": 8
+  },
+  "delta": {
+    "groundedness": {
+      "off": 0.732,
+      "on": 0.762,
+      "delta": 0.03
+    },
+    "hallucination_rate": {
+      "off": 0.268,
+      "on": 0.238,
+      "reduction_absolute": 0.03,
+      "reduction_percent": 11.2
+    },
+    "answer_relevance_delta": 0.062,
+    "context_relevance_delta": -0.01,
+    "refusal_accuracy_delta": 0.0,
+    "n_scored": 41,
+    "n_unanswerable": 8
+  },
+  "per_item_reflection_off": [
+    {
+      "query": "How does Reciprocal Rank Fusion combine dense and BM25 rankings and why does it avoid score normalization?",
+      "context_relevance": 0.0,
+      "groundedness": 0.909,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 122880.5
+    },
+    {
+      "query": "What is the default value of the constant K in RRF and where does it come from?",
+      "context_relevance": 0.0,
+      "groundedness": 0.962,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 129205.8
+    },
+    {
+      "query": "What do the BM25 parameters k1 and b control and what are their typical values?",
+      "context_relevance": 0.167,
+      "groundedness": 0.824,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 121176.2
+    },
+    {
+      "query": "How does an HNSW index achieve fast approximate nearest neighbor search?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 80322.1
+    },
+    {
+      "query": "What is the embedding dimension of bge-small-en-v1.5 and what query prefix does it require?",
+      "context_relevance": 0.167,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 42001.0
+    },
+    {
+      "query": "Why does a cross-encoder produce better relevance scores than a bi-encoder?",
+      "context_relevance": 0.0,
+      "groundedness": 0.944,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 160452.6
+    },
+    {
+      "query": "What three metrics make up the RAG Triad and what does each one localize?",
+      "context_relevance": 0.0,
+      "groundedness": 0.842,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 111024.9
+    },
+    {
+      "query": "How does PagedAttention reduce memory waste in vLLM?",
+      "context_relevance": 0.0,
+      "groundedness": 0.455,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 106373.1
+    },
+    {
+      "query": "What is continuous batching and how does it differ from static batching?",
+      "context_relevance": 0.167,
+      "groundedness": 0.95,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 117425.6
+    },
+    {
+      "query": "How does LangGraph checkpointing support multi-turn conversations without resending history?",
+      "context_relevance": 0.0,
+      "groundedness": 0.5,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 63621.5
+    },
+    {
+      "query": "How does the system avoid duplicate chunks when documents are re-ingested?",
+      "context_relevance": 0.0,
+      "groundedness": 0.75,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 69991.4
+    },
+    {
+      "query": "Why does the system refuse to answer when the evidence is thin?",
+      "context_relevance": 0.111,
+      "groundedness": 0.92,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 142982.7
+    },
+    {
+      "query": "How does the choice of K change the behavior of Reciprocal Rank Fusion?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 91971.8
+    },
+    {
+      "query": "On what kinds of queries does BM25 beat dense embedding retrieval?",
+      "context_relevance": 0.2,
+      "groundedness": 0.722,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 109992.7
+    },
+    {
+      "query": "What do the M and ef_search parameters trade off in an HNSW index?",
+      "context_relevance": 0.0,
+      "groundedness": 0.667,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 66101.2
+    },
+    {
+      "query": "What goes wrong if you skip the query prefix when embedding with bge-small-en-v1.5?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 43772.0
+    },
+    {
+      "query": "Why is scoring an entire corpus with a cross-encoder infeasible?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 49616.5
+    },
+    {
+      "query": "What two-stage cascade does this system use before keeping the final top results?",
+      "context_relevance": 0.0,
+      "groundedness": 0.5,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 61961.4
+    },
+    {
+      "query": "Which RAG Triad metric localizes a retrieval problem, and what should you fix when it is low?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What does PagedAttention enable between sequences that share the same starting tokens?",
+      "context_relevance": 0.0,
+      "groundedness": 0.972,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 684401.4
+    },
+    {
+      "query": "What scheduler complexity does continuous batching introduce compared to static batching?",
+      "context_relevance": 0.0,
+      "groundedness": 0.964,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 639003.1
+    },
+    {
+      "query": "Which debugging and human-approval features does LangGraph checkpointing enable?",
+      "context_relevance": 0.0,
+      "groundedness": 0.889,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 485990.3
+    },
+    {
+      "query": "How is idempotent ingestion the storage-side twin of idempotency keys in payments?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What verification guardrail pairs with refusal against hallucination in this architecture?",
+      "context_relevance": 0.0,
+      "groundedness": 0.5,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 232799.8
+    },
+    {
+      "query": "Why is weighted-sum fusion of dense and BM25 scores fragile compared to rank fusion?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 240393.8
+    },
+    {
+      "query": "How does LoRA fine-tuning reduce the number of trainable parameters, and what happens to the deltas at inference time?",
+      "context_relevance": 0.0,
+      "groundedness": 0.8,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 157165.1
+    },
+    {
+      "query": "Does merging LoRA adapters back into base weights add inference latency?",
+      "context_relevance": 0.05,
+      "groundedness": 0.917,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 302217.1
+    },
+    {
+      "query": "Why does scaled dot-product attention divide by the square root of the key dimension?",
+      "context_relevance": 0.0,
+      "groundedness": 0.75,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 340098.2
+    },
+    {
+      "query": "What do multiple attention heads let a transformer track that a single head cannot?",
+      "context_relevance": 0.2,
+      "groundedness": 0.762,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 313038.2
+    },
+    {
+      "query": "What timing and token information does each tracing span carry in an LLM observability setup?",
+      "context_relevance": 0.0,
+      "groundedness": 0.933,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 226388.4
+    },
+    {
+      "query": "Why are latency histograms preferred over averages when observing LLM call spans?",
+      "context_relevance": 0.0,
+      "groundedness": 0.667,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 262809.7
+    },
+    {
+      "query": "When does document parsing need OCR, and what content does OCR commonly misread?",
+      "context_relevance": 0.0,
+      "groundedness": 0.889,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 1073668.2
+    },
+    {
+      "query": "Why does parsing quality bound the entire downstream RAG pipeline?",
+      "context_relevance": 0.0,
+      "groundedness": 0.967,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 500595.1
+    },
+    {
+      "query": "How does GraphRAG gather multi-hop context from a knowledge graph?",
+      "error": "LLM backend failed after retries: Connection error."
+    },
+    {
+      "query": "What ingest-time costs make knowledge graphs expensive for retrieval?",
+      "context_relevance": 0.0,
+      "groundedness": 0.722,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 423706.6
+    },
+    {
+      "query": "Why do latency-bound services serve a distilled student model instead of the teacher?",
+      "context_relevance": 0.0,
+      "groundedness": 0.875,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 646908.1
+    },
+    {
+      "query": "What extra signal does a teacher's soft probability distribution carry over hard labels?",
+      "context_relevance": 0.0,
+      "groundedness": 0.571,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 269088.4
+    },
+    {
+      "query": "What components pair with multi-head attention inside each transformer block?",
+      "context_relevance": 0.111,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 167520.6
+    },
+    {
+      "query": "How do encoder and decoder attention differ in a transformer?",
+      "context_relevance": 0.0,
+      "groundedness": 0.75,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 240987.6
+    },
+    {
+      "query": "What usually overflows first in long-context GPU serving workloads and why?",
+      "context_relevance": 0.0,
+      "groundedness": 0.933,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 420693.8
+    },
+    {
+      "query": "Which techniques reduce GPU memory pressure when serving large models?",
+      "context_relevance": 0.833,
+      "groundedness": 0.333,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 277222.4
+    },
+    {
+      "query": "Which prompt techniques improve instruction following on small models?",
+      "context_relevance": 0.0,
+      "groundedness": 0.969,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 1245076.7
+    },
+    {
+      "query": "What is the tradeoff of chain-of-thought prompting?",
+      "context_relevance": 0.0,
+      "groundedness": 0.385,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 403206.6
+    },
+    {
+      "query": "What are the main chunking strategies and how do they trade off?",
+      "context_relevance": 0.1,
+      "groundedness": 0.967,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 1204178.2
+    },
+    {
+      "query": "Why does chunk overlap matter for retrieval quality?",
+      "context_relevance": 0.0,
+      "groundedness": 0.818,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 378897.1
+    },
+    {
+      "query": "How does quantization cut model memory, and what method recovers the lost accuracy?",
+      "context_relevance": 0.1,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 758473.4
+    },
+    {
+      "query": "When should you serve quantized weights instead of full precision?",
+      "context_relevance": 0.143,
+      "groundedness": 0.905,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 487267.2
+    },
+    {
+      "query": "How does a semantic cache decide that a new question is a cache hit?",
+      "context_relevance": 0.0,
+      "groundedness": 0.6,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 285014.6
+    },
+    {
+      "query": "What risks does semantic caching introduce and how are they mitigated?",
+      "context_relevance": 0.0,
+      "groundedness": 0.889,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 427928.6
+    },
+    {
+      "query": "What is the airspeed velocity of an unladen swallow?",
+      "correct_refusal": false,
+      "latency_ms": 743094.7
+    },
+    {
+      "query": "Who won the 2024 UEFA Champions League final and what was the final score?",
+      "correct_refusal": false,
+      "latency_ms": 166880.6
+    },
+    {
+      "query": "How does the Raft consensus algorithm elect a leader after a network partition?",
+      "correct_refusal": false,
+      "latency_ms": 311755.2
+    },
+    {
+      "query": "What is the recipe for baking a sourdough bread starter from scratch?",
+      "correct_refusal": false,
+      "latency_ms": 313801.6
+    },
+    {
+      "query": "How do Redis and Memcached differ in their eviction policies?",
+      "correct_refusal": false,
+      "latency_ms": 196286.5
+    },
+    {
+      "query": "What is the tuition fee structure for international students at Jadavpur University?",
+      "correct_refusal": false,
+      "latency_ms": 315016.9
+    },
+    {
+      "query": "How does Bitcoin adjust the mining difficulty every two weeks?",
+      "correct_refusal": false,
+      "latency_ms": 519593.7
+    },
+    {
+      "query": "What was the box office collection of the movie Inception in India?",
+      "correct_refusal": false,
+      "latency_ms": 436166.5
+    }
+  ],
+  "per_item_reflection_on": [
+    {
+      "query": "How does Reciprocal Rank Fusion combine dense and BM25 rankings and why does it avoid score normalization?",
+      "context_relevance": 0.125,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 85314.0
+    },
+    {
+      "query": "What is the default value of the constant K in RRF and where does it come from?",
+      "context_relevance": 0.0,
+      "groundedness": 0.867,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 194542.9
+    },
+    {
+      "query": "What do the BM25 parameters k1 and b control and what are their typical values?",
+      "context_relevance": 0.167,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 1240265.0
+    },
+    {
+      "query": "How does an HNSW index achieve fast approximate nearest neighbor search?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 225905.8
+    },
+    {
+      "query": "What is the embedding dimension of bge-small-en-v1.5 and what query prefix does it require?",
+      "context_relevance": 0.167,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 29921.0
+    },
+    {
+      "query": "Why does a cross-encoder produce better relevance scores than a bi-encoder?",
+      "error": "LLM backend failed after retries: Connection error."
+    },
+    {
+      "query": "What three metrics make up the RAG Triad and what does each one localize?",
+      "context_relevance": 0.0,
+      "groundedness": 0.846,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 824324.2
+    },
+    {
+      "query": "How does PagedAttention reduce memory waste in vLLM?",
+      "context_relevance": 0.0,
+      "groundedness": 0.955,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 279258.1
+    },
+    {
+      "query": "What is continuous batching and how does it differ from static batching?",
+      "context_relevance": 0.167,
+      "groundedness": 0.933,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 233398.5
+    },
+    {
+      "query": "How does LangGraph checkpointing support multi-turn conversations without resending history?",
+      "context_relevance": 0.0,
+      "groundedness": 0.667,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 954869.0
+    },
+    {
+      "query": "How does the system avoid duplicate chunks when documents are re-ingested?",
+      "context_relevance": 0.0,
+      "groundedness": 0.8,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 213770.8
+    },
+    {
+      "query": "Why does the system refuse to answer when the evidence is thin?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 96487.9
+    },
+    {
+      "query": "How does the choice of K change the behavior of Reciprocal Rank Fusion?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "On what kinds of queries does BM25 beat dense embedding retrieval?",
+      "context_relevance": 0.0,
+      "groundedness": 0.875,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 229952.4
+    },
+    {
+      "query": "What do the M and ef_search parameters trade off in an HNSW index?",
+      "context_relevance": 0.0,
+      "groundedness": 0.75,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 206052.4
+    },
+    {
+      "query": "What goes wrong if you skip the query prefix when embedding with bge-small-en-v1.5?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 57285.7
+    },
+    {
+      "query": "Why is scoring an entire corpus with a cross-encoder infeasible?",
+      "context_relevance": 0.0,
+      "groundedness": 0.971,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 267827.8
+    },
+    {
+      "query": "What two-stage cascade does this system use before keeping the final top results?",
+      "context_relevance": 0.0,
+      "groundedness": 0.6,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 172932.3
+    },
+    {
+      "query": "Which RAG Triad metric localizes a retrieval problem, and what should you fix when it is low?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What does PagedAttention enable between sequences that share the same starting tokens?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1373599.5
+    },
+    {
+      "query": "What scheduler complexity does continuous batching introduce compared to static batching?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 1,
+      "refused": false,
+      "latency_ms": 868581.5
+    },
+    {
+      "query": "Which debugging and human-approval features does LangGraph checkpointing enable?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 856580.8
+    },
+    {
+      "query": "How is idempotent ingestion the storage-side twin of idempotency keys in payments?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What verification guardrail pairs with refusal against hallucination in this architecture?",
+      "context_relevance": 0.0,
+      "groundedness": 0.667,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 364810.3
+    },
+    {
+      "query": "Why is weighted-sum fusion of dense and BM25 scores fragile compared to rank fusion?",
+      "context_relevance": 0.0,
+      "groundedness": 0.964,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1677873.2
+    },
+    {
+      "query": "How does LoRA fine-tuning reduce the number of trainable parameters, and what happens to the deltas at inference time?",
+      "context_relevance": 0.0,
+      "groundedness": 0.0,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 820286.4
+    },
+    {
+      "query": "Does merging LoRA adapters back into base weights add inference latency?",
+      "context_relevance": 0.05,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 213012.6
+    },
+    {
+      "query": "Why does scaled dot-product attention divide by the square root of the key dimension?",
+      "context_relevance": 0.0,
+      "groundedness": 0.722,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1079251.1
+    },
+    {
+      "query": "What do multiple attention heads let a transformer track that a single head cannot?",
+      "context_relevance": 0.067,
+      "groundedness": 0.926,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1671579.8
+    },
+    {
+      "query": "What timing and token information does each tracing span carry in an LLM observability setup?",
+      "context_relevance": 0.0,
+      "groundedness": 0.333,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1066102.6
+    },
+    {
+      "query": "Why are latency histograms preferred over averages when observing LLM call spans?",
+      "context_relevance": 0.0,
+      "groundedness": 0.889,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1129790.8
+    },
+    {
+      "query": "When does document parsing need OCR, and what content does OCR commonly misread?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "Why does parsing quality bound the entire downstream RAG pipeline?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 457598.4
+    },
+    {
+      "query": "How does GraphRAG gather multi-hop context from a knowledge graph?",
+      "context_relevance": 0.0,
+      "groundedness": 0.938,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1735853.6
+    },
+    {
+      "query": "What ingest-time costs make knowledge graphs expensive for retrieval?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 523901.3
+    },
+    {
+      "query": "Why do latency-bound services serve a distilled student model instead of the teacher?",
+      "context_relevance": 0.0,
+      "groundedness": 0.25,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 3208611.6
+    },
+    {
+      "query": "What extra signal does a teacher's soft probability distribution carry over hard labels?",
+      "context_relevance": 0.0,
+      "groundedness": 0.857,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 773484.9
+    },
+    {
+      "query": "What components pair with multi-head attention inside each transformer block?",
+      "context_relevance": 0.0,
+      "groundedness": 0.667,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 480522.0
+    },
+    {
+      "query": "How do encoder and decoder attention differ in a transformer?",
+      "context_relevance": 0.125,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 1,
+      "refused": false,
+      "latency_ms": 332985.3
+    },
+    {
+      "query": "What usually overflows first in long-context GPU serving workloads and why?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 390906.5
+    },
+    {
+      "query": "Which techniques reduce GPU memory pressure when serving large models?",
+      "context_relevance": 0.167,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1052825.6
+    },
+    {
+      "query": "Which prompt techniques improve instruction following on small models?",
+      "context_relevance": 0.05,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 1,
+      "refused": false,
+      "latency_ms": 528311.4
+    },
+    {
+      "query": "What is the tradeoff of chain-of-thought prompting?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What are the main chunking strategies and how do they trade off?",
+      "context_relevance": 0.5,
+      "groundedness": 1.0,
+      "answer_relevance": 0.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 628182.1
+    },
+    {
+      "query": "Why does chunk overlap matter for retrieval quality?",
+      "error": "LLM backend failed after retries: Connection error."
+    },
+    {
+      "query": "How does quantization cut model memory, and what method recovers the lost accuracy?",
+      "context_relevance": 0.091,
+      "groundedness": 0.839,
+      "answer_relevance": 0.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 1508383.1
+    },
+    {
+      "query": "When should you serve quantized weights instead of full precision?",
+      "context_relevance": 0.0,
+      "groundedness": 0.935,
+      "answer_relevance": 1.0,
+      "reflections": 2,
+      "refused": false,
+      "latency_ms": 992480.8
+    },
+    {
+      "query": "How does a semantic cache decide that a new question is a cache hit?",
+      "context_relevance": 0.0,
+      "groundedness": 1.0,
+      "answer_relevance": 1.0,
+      "reflections": 0,
+      "refused": false,
+      "latency_ms": 232076.9
+    },
+    {
+      "query": "What risks does semantic caching introduce and how are they mitigated?",
+      "error": "LLM backend failed after retries: Request timed out."
+    },
+    {
+      "query": "What is the airspeed velocity of an unladen swallow?",
+      "correct_refusal": false,
+      "latency_ms": 947609.3
+    },
+    {
+      "query": "Who won the 2024 UEFA Champions League final and what was the final score?",
+      "correct_refusal": false,
+      "latency_ms": 412751.3
+    },
+    {
+      "query": "How does the Raft consensus algorithm elect a leader after a network partition?",
+      "correct_refusal": false,
+      "latency_ms": 1254417.6
+    },
+    {
+      "query": "What is the recipe for baking a sourdough bread starter from scratch?",
+      "correct_refusal": false,
+      "latency_ms": 1118003.0
+    },
+    {
+      "query": "How do Redis and Memcached differ in their eviction policies?",
+      "correct_refusal": false,
+      "latency_ms": 691700.7
+    },
+    {
+      "query": "What is the tuition fee structure for international students at Jadavpur University?",
+      "correct_refusal": false,
+      "latency_ms": 257275.5
+    },
+    {
+      "query": "How does Bitcoin adjust the mining difficulty every two weeks?",
+      "correct_refusal": false,
+      "latency_ms": 449918.0
+    },
+    {
+      "query": "What was the box office collection of the movie Inception in India?",
+      "correct_refusal": false,
+      "latency_ms": 1254130.9
+    }
+  ]
+}
