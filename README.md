@@ -19,10 +19,14 @@ external LLM APIs.
   as unsupported, never as a silent pass).
 - **Idempotent ingestion** (LlamaIndex readers + splitter + BGE embeddings):
   chunk content is SHA-256 hashed; re-ingesting an unchanged corpus is a no-op.
-- **SSE streaming**: `POST /api/v1/research/stream` emits one `node` event per
-  graph step (subqueries, evidence, draft preview, verdict summary -- every
-  reflection round visible as it happens), then `result` with the full response
-  contract, then `done`.
+- **SSE streaming**: `POST /api/v1/research/stream` emits live `token` events
+  (synthesizer deltas), one `node` event per graph step (subqueries, evidence,
+  draft preview, verdict summary -- every reflection round visible as it
+  happens), then `result` with the full response contract, then `done`.
+- **Automated LLM fallback routing** (off by default, local-first): after the
+  primary backend fails retries or returns an empty completion, calls retry
+  once on the fallback backend (`LLM_FALLBACK_*`); the trace records which
+  backend served each call.
 - **Evaluation, not vibes**: a golden set with labels (including unanswerable
   questions) drives a retrieval ablation (recall@5, MRR, p50 latency per arm) and an
   LLM-judged RAG Triad (context relevance, groundedness, answer relevance +
@@ -52,9 +56,9 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 - Ingestion convergence live test: edit + delete + add re-ingest returned
   {created 2, skipped 1, chunks_deleted 1, documents_removed 1}; the following
   run was a pure no-op. The index converges to the directory state.
-- Unit tests: **21 passed** (RRF math, BM25, config, reflection feedback, tolerant
-  JSON parsing, fake-LLM graph behavior incl. reflection termination and refusal);
-  `ruff check` clean.
+- Unit tests: **40 passed** (RRF math, BM25, config, reflection feedback, tolerant
+  JSON parsing, fake-LLM graph behavior incl. reflection termination and refusal,
+  token streaming, fallback routing, eval aggregation); `ruff check` clean.
 - Retrieval ablation on the 24-doc corpus (12 golden queries, top-8):
 
 | arm | recall@5 | MRR | p50 latency |
@@ -90,8 +94,9 @@ curl -N -X POST http://localhost:8000/api/v1/research/stream \
   -H 'Content-Type: application/json' \
   -d '{"query": "What is continuous batching?"}'
 make ablation                 # retrieval ablation -> evals/results/
+make eval-reflection          # two-arm groundedness delta (reflection off vs on)
 .venv/bin/python -m app.eval.runner --mode triad   # RAG Triad (needs the LLM backend)
-make test                     # 19 unit tests, no backend required
+make test                     # 40 unit tests, no backend required
 ```
 
 Postman: import `postman/OmniAgent.postman_collection.json` (+ the environment
@@ -130,8 +135,9 @@ app/
   eval/        ablation + RAG Triad runner, report writer
 alembic/       migrations (documents, chunks + vector, ingestion_jobs)
 data/sample_corpus/  24 technical docs (12 target + 12 distractors)
-evals/golden/  14 labelled queries incl. 2 unanswerable
+data/adversarial/    24 staged adversarial distractors (merge post-run)
+evals/golden/  57 labelled queries (49 answerable + 8 unanswerable)
 evals/results/ measured reports (JSON + Markdown)
-tests/         19 backend-free unit tests
+tests/         40 backend-free unit tests
 postman/      importable Postman collection + environment (base_url, api_key)
 ```
