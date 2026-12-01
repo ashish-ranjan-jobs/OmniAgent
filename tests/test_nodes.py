@@ -3,6 +3,8 @@ from __future__ import annotations
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.agents.graph import build_graph
+from app.agents.nodes.fact_checker import fact_checker_node
+from app.agents.nodes.finalize import finalize_node
 from app.agents.nodes.planner import planner_node
 from app.agents.nodes.research import research_node
 from app.llm.client import LLMResult
@@ -153,3 +155,46 @@ async def test_research_accumulates_evidence_across_rounds():
     assert len(set(ids)) == len(ids)
     # Trace appends without mutating the original list.
     assert update["trace"][0]["node"] == "research"
+
+
+def test_finalize_refused_has_no_citations():
+    out = finalize_node(
+        {
+            "refused": True,
+            "draft": "Refused.",
+            "evidence": [
+                {"title": "doc1", "document_id": "d1", "chunk_id": "c1"},
+                {"title": "doc2", "document_id": "d2", "chunk_id": "c2"},
+            ],
+        }
+    )
+    assert out["answer"] == "Refused."
+    assert out["citations"] == []
+
+
+async def test_fact_checker_uses_strong_role():
+    roles: list[str] = []
+
+    class RoleRecordingLLM(FakeLLM):
+        async def complete(self, role, system, user, *, json_mode=False, trace=None, node=""):
+            roles.append(role)
+            return await super().complete(
+                role, system, user, json_mode=json_mode, trace=trace, node=node
+            )
+
+    llm = RoleRecordingLLM(
+        fact=(
+            '{"verdicts": [{"claim": "c", "supported": true, '
+            '"evidence_ids": [1], "reason": "stated"}]}'
+        )
+    )
+    await fact_checker_node(
+        {
+            "refused": False,
+            "draft": "Draft [1].",
+            "evidence": [{"content": "c"}],
+            "trace": [],
+        },
+        llm,
+    )
+    assert roles == ["strong"]
