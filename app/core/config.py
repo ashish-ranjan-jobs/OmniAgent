@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # -- agent graph ---------------------------------------------------------
     max_reflections: int = 2
     refusal_min_evidence: int = 3
+    abstain_enabled: bool = False  # uncalibrated until abstention-curve is run
+    abstain_min_rerank_score: float = 0.0
+    abstain_min_dense_sim: float = 0.35
 
     # -- evaluation -----------------------------------------------------------
     eval_golden_path: str = "evals/golden/queries_v2.jsonl"

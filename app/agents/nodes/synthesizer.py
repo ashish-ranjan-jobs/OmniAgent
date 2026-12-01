@@ -8,6 +8,7 @@ from langgraph.config import get_stream_writer
 
 from app.agents.prompts import SYNTHESIZER_SYSTEM
 from app.agents.state import OmniAgentState
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.llm.client import LLMClient
 
@@ -20,6 +21,11 @@ REFUSAL_MESSAGE = (
 )
 
 
+def _is_abstention_sentinel(text: str) -> bool:
+    cleaned = text.strip().strip(".,!?:;\"'`").strip().upper()
+    return cleaned == "INSUFFICIENT_CONTEXT"
+
+
 async def synthesizer_node(
     state: OmniAgentState, llm: LLMClient, refusal_min_evidence: int
 ) -> dict:
@@ -27,8 +33,37 @@ async def synthesizer_node(
 
     if len(evidence) < refusal_min_evidence:
         # Groundedness gate: refuse rather than hallucinate on thin evidence.
-        log.info("synthesizer_refused", evidence_count=len(evidence))
-        return {"draft": REFUSAL_MESSAGE, "refused": True}
+        log.info(
+            "synthesizer_refused",
+            reason="insufficient_evidence",
+            evidence_count=len(evidence),
+        )
+        return {
+            "draft": REFUSAL_MESSAGE,
+            "refused": True,
+            "refusal_reason": "insufficient_evidence",
+        }
+
+    s = get_settings()
+    if s.abstain_enabled:
+        conf = state.get("retrieval_confidence")
+        sig = state.get("confidence_signal") or "rerank"
+        threshold = (
+            s.abstain_min_dense_sim if sig == "dense_similarity" else s.abstain_min_rerank_score
+        )
+        if conf is not None and conf < threshold:
+            log.info(
+                "synthesizer_refused",
+                reason="low_retrieval_confidence",
+                confidence=conf,
+                signal=sig,
+                threshold=threshold,
+            )
+            return {
+                "draft": REFUSAL_MESSAGE,
+                "refused": True,
+                "refusal_reason": "low_retrieval_confidence",
+            }
 
     blocks = "\n\n".join(
         f"[{i}] ({ev['title']})\n{ev['content']}" for i, ev in enumerate(evidence, 1)
@@ -47,10 +82,21 @@ async def synthesizer_node(
             "strong", SYNTHESIZER_SYSTEM, user, trace=trace_acc, node="synthesizer"
         )
         draft = result.text
+
+    if _is_abstention_sentinel(draft):
+        log.info("synthesizer_refused", reason="model_abstained")
+        return {
+            "draft": REFUSAL_MESSAGE,
+            "refused": True,
+            "refusal_reason": "model_abstained",
+            "trace": (state.get("trace") or []) + trace_acc,
+        }
+
     log.info("synthesizer_done", draft_len=len(draft))
     return {
         "draft": draft,
         "refused": False,
+        "refusal_reason": "",
         "trace": (state.get("trace") or []) + trace_acc,
     }
 

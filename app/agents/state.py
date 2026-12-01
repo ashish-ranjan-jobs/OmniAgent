@@ -15,8 +15,11 @@ class OmniAgentState(TypedDict, total=False):
     # Structured reflection feedback: failed claims + suggested subqueries.
     feedback: dict
     evidence: list[dict]  # serialized Evidence + subquery provenance
+    retrieval_confidence: float | None
+    confidence_signal: str
     draft: str
     refused: bool
+    refusal_reason: str
     verdicts: list[dict]  # {claim, supported, evidence_ids, reason}
     unsupported_claims: list[str]
     reflection_count: int
@@ -36,8 +39,11 @@ def initial_state(query: str, *, stream_tokens: bool = False) -> dict:
         "subqueries": [],
         "feedback": {},
         "evidence": [],
+        "retrieval_confidence": None,
+        "confidence_signal": "",
         "draft": "",
         "refused": False,
+        "refusal_reason": "",
         "verdicts": [],
         "unsupported_claims": [],
         "reflection_count": 0,
