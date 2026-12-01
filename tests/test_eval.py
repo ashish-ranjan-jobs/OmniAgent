@@ -107,5 +107,6 @@ def test_aggregate_triad_empty_scored_is_none(tmp_path):
         out_dir=str(tmp_path),
     )
     md = md_path.read_text(encoding="utf-8")
-    assert "- groundedness: n/a" in md
+    assert "- groundedness (judge): n/a" in md
+    assert "- groundedness (self): n/a" in md
     assert "- hallucination rate (1 - groundedness): n/a" in md

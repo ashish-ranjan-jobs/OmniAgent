@@ -1,0 +1,323 @@
+"""Unit tests for B1/B2/B3/B5-curve/B6 eval pipeline (no DB, no real LLM)."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.agents.graph import build_graph
+from app.core.config import get_settings
+from app.eval.generate import generate_arm
+from app.eval.judge import judge_arm
+from app.eval.report import paired_reflection_summary, write_reports
+from app.eval.runner import (
+    compute_abstention_curve,
+    compute_judge_agreement,
+    export_labels_for_run,
+)
+from app.llm.client import LLMClient, LLMResult, LLMUnavailableError, build_judge_client
+from app.retrieval.pipeline import Evidence
+
+
+def test_build_judge_client_fallback_to_generator_warns(monkeypatch):
+    get_settings.cache_clear()
+    monkeypatch.setenv("EVAL_JUDGE_BASE_URL", "")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "")
+    monkeypatch.setenv("LLM_FAMILY", "llama")
+    get_settings.cache_clear()
+    client, meta = build_judge_client()
+    assert meta["same_family_judge"] is True
+    assert client._temperature == 0.0
+    assert client._fallback is None
+    get_settings.cache_clear()
+
+
+def test_build_judge_client_independent_family(monkeypatch):
+    get_settings.cache_clear()
+    monkeypatch.setenv("EVAL_JUDGE_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("EVAL_JUDGE_FAMILY", "qwen")
+    monkeypatch.setenv("LLM_FAMILY", "llama")
+    get_settings.cache_clear()
+    client, meta = build_judge_client()
+    assert meta["same_family_judge"] is False
+    assert meta["model"] == "qwen2.5:7b"
+    assert client._temperature == 0.0
+    assert client._fallback is None
+    get_settings.cache_clear()
+
+
+class _FakeRetriever:
+    async def retrieve(self, query, flags=None):
+        return [
+            Evidence(
+                chunk_id=f"c{i}",
+                document_id=f"d{i}",
+                content=f"fact {i}",
+                title=f"doc-{i}",
+                scores={"rerank": 0.9 - i * 0.1},
+            )
+            for i in range(3)
+        ], {"fake_ms": 1}
+
+
+class _FlakyGenLLM:
+    def __init__(self, fail_ids: set[str]):
+        self.fail_ids = fail_ids
+        self.calls: list[str] = []
+
+    async def complete(self, role, system, user, *, json_mode=False, trace=None, node=""):
+        self.calls.append(node)
+        if any(fid in user for fid in self.fail_ids):
+            raise LLMUnavailableError("simulated timeout")
+        if trace is not None:
+            trace.append(
+                {
+                    "node": node,
+                    "model": "fake",
+                    "latency_ms": 1,
+                    "input_tokens": 5,
+                    "output_tokens": 3,
+                }
+            )
+        if node == "planner":
+            return LLMResult(text='{"subqueries": ["q1"]}', model="fake", latency_ms=1)
+        if node == "fact_checker":
+            return LLMResult(
+                text=(
+                    '{"verdicts": [{"claim": "c", "supported": true, '
+                    '"evidence_ids": [1], "reason": "ok"}]}'
+                ),
+                model="fake",
+                latency_ms=1,
+            )
+        return LLMResult(text="Answer [1].", model="fake", latency_ms=1)
+
+
+async def test_generate_arm_streams_jsonl_and_resumes(tmp_path):
+    golden = [
+        {"id": "q0001", "query": "ok query", "unanswerable": False},
+        {"id": "q0002", "query": "flaky query", "unanswerable": False},
+    ]
+    llm1 = _FlakyGenLLM(fail_ids={"flaky query"})
+    g1 = build_graph(llm1, _FakeRetriever(), checkpointer=MemorySaver(), refusal_min_evidence=3)
+    rows1 = await generate_arm(
+        "reflection_off", golden, graph=g1, run_dir=tmp_path, max_item_retries=1
+    )
+    by_id1 = {r["id"]: r for r in rows1}
+    assert by_id1["q0001"]["error"] is None
+    assert by_id1["q0001"]["llm_calls"] == 3
+    assert by_id1["q0002"]["error"] == "simulated timeout"
+
+    # Resume with fixed LLM: q0001 skipped, q0002 retried and succeeds
+    llm2 = _FlakyGenLLM(fail_ids=set())
+    g2 = build_graph(llm2, _FakeRetriever(), checkpointer=MemorySaver(), refusal_min_evidence=3)
+    rows2 = await generate_arm("reflection_off", golden, graph=g2, run_dir=tmp_path)
+    by_id2 = {r["id"]: r for r in rows2}
+    assert by_id2["q0002"]["error"] is None
+    assert by_id2["q0002"]["answer"] == "Answer [1]."
+    # q0001 was not re-run (only 1 planner call for q0002)
+    assert llm2.calls.count("planner") == 1
+
+
+class _FakeJudgeLLM(LLMClient):
+    def __init__(self, unparseable_grounded: bool = False):
+        super().__init__(primary=NS(), fallback=None, temperature=0.0)
+        self.unparseable_grounded = unparseable_grounded
+
+    async def complete(self, role, system, user, *, json_mode=False, trace=None, node=""):
+        if "context" in system.lower() or "passages" in user.lower():
+            return LLMResult(text='{"relevance": [1, 0, 1]}', model="qwen", latency_ms=1)
+        if "groundedness" in system.lower():
+            if self.unparseable_grounded:
+                return LLMResult(text="not json at all", model="qwen", latency_ms=1)
+            return LLMResult(
+                text='{"claims": [{"claim": "Answer", "supported": true}]}',
+                model="qwen",
+                latency_ms=1,
+            )
+        return LLMResult(text='{"relevant": true}', model="qwen", latency_ms=1)
+
+
+async def test_judge_arm_handles_parse_error_and_false_refusal(tmp_path):
+    gen_rows = [
+        {
+            "id": "q1",
+            "query": "ans ok",
+            "unanswerable": False,
+            "arm": "reflection_off",
+            "answer": "Answer [1].",
+            "refused": False,
+            "evidence": [{"n": 1, "title": "d", "content": "fact"}],
+            "self_verdicts": [{"claim": "Answer", "supported": True}],
+            "error": None,
+        },
+        {
+            "id": "q2",
+            "query": "ans refused",
+            "unanswerable": False,
+            "arm": "reflection_off",
+            "answer": "Refused.",
+            "refused": True,
+            "evidence": [],
+            "self_verdicts": [],
+            "error": None,
+        },
+        {
+            "id": "q3",
+            "query": "unans",
+            "unanswerable": True,
+            "arm": "reflection_off",
+            "answer": "Refused.",
+            "refused": True,
+            "evidence": [],
+            "self_verdicts": [],
+            "error": None,
+        },
+    ]
+    (tmp_path / "reflection_off.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in gen_rows) + "\n", encoding="utf-8"
+    )
+    judged = await judge_arm(
+        "reflection_off", tmp_path, _FakeJudgeLLM(unparseable_grounded=True)
+    )
+    by_id = {r["id"]: r for r in judged}
+    assert "groundedness_judge" not in by_id["q1"]
+    assert by_id["q1"]["judge_errors"]["groundedness_judge"] == "unparseable_judge_output"
+    assert by_id["q2"]["false_refusal"] is True
+    assert by_id["q3"]["correct_refusal"] is True
+
+
+def test_paired_report_has_unpaired_heading_and_warning(tmp_path):
+    off = [
+        {
+            "id": "q1",
+            "query": "q1",
+            "unanswerable": False,
+            "groundedness_judge": 0.5,
+            "answer_relevance": 1.0,
+            "context_relevance": 0.5,
+        }
+    ]
+    on = [
+        {
+            "id": "q1",
+            "query": "q1",
+            "unanswerable": False,
+            "groundedness_judge": 1.0,
+            "answer_relevance": 1.0,
+            "context_relevance": 0.5,
+        }
+    ]
+    paired = paired_reflection_summary(off, on)
+    payload = {
+        "mode": "reflection",
+        "manifest": {
+            "judge": {"model": "llama3.2:3b", "family": "llama", "same_family_judge": True},
+            "generator": {
+                "strong_model": "llama3.2:3b",
+                "fast_model": "llama3.2:3b",
+                "family": "llama",
+            },
+            "host": {},
+            "git": {},
+        },
+        "max_reflections_off": 0,
+        "max_reflections_on": 2,
+        "avg_reflections_on": 1.0,
+        "paired": paired,
+        "aggregate_reflection_off": {"n_scored": 1, "n_unanswerable": 0, "n_errors": 0},
+        "aggregate_reflection_on": {"n_scored": 1, "n_unanswerable": 0, "n_errors": 0},
+        "delta": {
+            "groundedness": {"off": 0.5, "on": 1.0, "delta": 0.5},
+            "hallucination_rate": {
+                "off": 0.5,
+                "on": 0.0,
+                "reduction_absolute": 0.5,
+                "reduction_percent": 100.0,
+            },
+            "answer_relevance_delta": 0.0,
+            "context_relevance_delta": 0.0,
+            "refusal_accuracy_delta": None,
+            "n_scored": 1,
+            "n_unanswerable": 0,
+        },
+    }
+    _, md_path = write_reports("reflection", payload, out_dir=str(tmp_path))
+    md = md_path.read_text(encoding="utf-8")
+    assert "same_family_judge: true" in md
+    assert "unpaired — not for inference" in md
+    assert "95% CI excludes 0" in md
+
+
+def test_compute_abstention_curve():
+    items = [
+        {"unanswerable": False, "confidence": 0.9, "signal": "rerank"},
+        {"unanswerable": False, "confidence": 0.7, "signal": "rerank"},
+        {"unanswerable": True, "confidence": 0.2, "signal": "rerank"},
+        {"unanswerable": True, "confidence": 0.1, "signal": "rerank"},
+    ]
+    res = compute_abstention_curve(items)
+    assert res["auroc"] == 1.0
+    assert res["recommended_threshold"] == 0.7
+    assert res["recommended_answer_rate"] == 1.0
+
+
+def test_export_labels_and_judge_agreement(tmp_path):
+    run_id = "r1"
+    run_dir = tmp_path / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "default.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q1",
+                "query": "q1",
+                "evidence": [{"n": 1, "title": "d1", "content": "c1"}],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "default.judged.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q1",
+                "query": "q1",
+                "judge_claims": [
+                    {"claim": "c1", "supported": True},
+                    {"claim": "c2", "supported": False},
+                    {"claim": "c3", "supported": True},
+                    {"claim": "c4", "supported": False},
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    to_label, key_path = export_labels_for_run(
+        run_id, n=4, seed=0, runs_root=str(tmp_path / "runs"), out_dir=str(tmp_path / "labels")
+    )
+    rows = [json.loads(line) for line in to_label.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 4
+    assert all(r["human_supported"] is None for r in rows)
+    assert all("judge_supported" not in r for r in rows)
+
+    with pytest.raises(ValueError, match="human_supported is null"):
+        compute_judge_agreement(to_label, key_path)
+
+    # Fill in identical labels to key -> kappa = 1.0 -> PASS
+    key_map = {
+        r["item_id"]: r["judge_supported"]
+        for r in (
+            json.loads(line) for line in key_path.read_text(encoding="utf-8").splitlines()
+        )
+    }
+    for r in rows:
+        r["human_supported"] = key_map[r["item_id"]]
+    to_label.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    agr = compute_judge_agreement(to_label, key_path)
+    assert agr["kappa"] == 1.0
+    assert agr["status"] == "PASS"

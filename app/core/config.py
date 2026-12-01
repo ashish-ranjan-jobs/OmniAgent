@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     llm_timeout_s: float = 120.0
     llm_max_retries: int = 2
+    llm_family: str = "llama"
 
     # -- llm fallback (off by default; local-first) ---------------------------
     llm_fallback_enabled: bool = False
@@ -68,6 +69,11 @@ class Settings(BaseSettings):
 
     # -- evaluation -----------------------------------------------------------
     eval_golden_path: str = "evals/golden/queries_v2.jsonl"
+    eval_judge_base_url: str = ""
+    eval_judge_model: str = ""
+    eval_judge_api_key: str = ""
+    eval_judge_timeout_s: float = 120.0
+    eval_judge_family: str = ""
 
     @property
     def database_url(self) -> str:

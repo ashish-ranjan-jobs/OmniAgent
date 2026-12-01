@@ -84,7 +84,13 @@ def parse_json(text: str) -> dict | list | None:
 class LLMClient:
     """Thin, testable wrapper over the chat-completions endpoint."""
 
-    def __init__(self, primary: object | None = None, fallback: object = _UNSET) -> None:
+    def __init__(
+        self,
+        primary: object | None = None,
+        fallback: object = _UNSET,
+        *,
+        temperature: float = 0.2,
+    ) -> None:
         s = get_settings()
         self._primary = (
             primary
@@ -110,6 +116,7 @@ class LLMClient:
         self._fallback = fallback
         self._fallback_model = s.llm_fallback_model
         self._roles: dict[str, str] = {"fast": s.llm_fast_model, "strong": s.llm_model}
+        self._temperature = temperature
         self.last_stream_model: str | None = None
         self.last_stream_usage: tuple[int, int] | None = None
         attempts = max(1, s.llm_max_retries + 1)
@@ -117,6 +124,30 @@ class LLMClient:
         self._fallback_chat = (
             self._retried_chat(self._fallback, attempts) if self._fallback is not None else None
         )
+
+    @classmethod
+    def for_endpoint(
+        cls,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout_s: float = 120.0,
+        *,
+        temperature: float = 0.0,
+    ) -> LLMClient:
+        """Construct a standalone client for an arbitrary OpenAI-compatible endpoint.
+
+        Never uses the fallback backend (used for independent evaluation judges).
+        """
+        primary = AsyncOpenAI(
+            base_url=base_url,
+            api_key=api_key or "ollama",
+            timeout=timeout_s,
+            max_retries=0,
+        )
+        instance = cls(primary=primary, fallback=None, temperature=temperature)
+        instance._roles = {"fast": model, "strong": model}
+        return instance
 
     def model_for(self, role: Role) -> str:
         return self._roles.get(role, self._roles["strong"])
@@ -130,7 +161,7 @@ class LLMClient:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                temperature=0.2,
+                temperature=self._temperature,
                 **kwargs,
             )
 
@@ -296,3 +327,37 @@ class LLMClient:
             return True
         except Exception:
             return False
+
+
+def build_judge_client() -> tuple[LLMClient, dict]:
+    """Build the evaluation judge client and metadata.
+
+    Falls back to the generator endpoint when EVAL_JUDGE_BASE_URL or
+    EVAL_JUDGE_MODEL is empty, flagging same_family_judge=True.
+    """
+    s = get_settings()
+    if s.eval_judge_base_url and s.eval_judge_model:
+        client = LLMClient.for_endpoint(
+            s.eval_judge_base_url,
+            s.eval_judge_api_key,
+            s.eval_judge_model,
+            s.eval_judge_timeout_s,
+            temperature=0.0,
+        )
+        family = s.eval_judge_family or "unknown"
+        same_family = family.strip().lower() == s.llm_family.strip().lower()
+    else:
+        client = LLMClient.for_endpoint(
+            s.llm_base_url,
+            s.llm_api_key,
+            s.llm_model,
+            s.eval_judge_timeout_s or s.llm_timeout_s,
+            temperature=0.0,
+        )
+        family = s.eval_judge_family or s.llm_family
+        same_family = True
+    return client, {
+        "model": client.model_for("strong"),
+        "family": family,
+        "same_family_judge": same_family,
+    }
