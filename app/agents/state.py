@@ -25,3 +25,24 @@ class OmniAgentState(TypedDict, total=False):
     trace: list[dict]  # per-LLM-call {node, model, latency_ms, tokens}
     stream_tokens: bool  # SSE route: emit synthesizer deltas as custom events
     error: str
+
+
+def initial_state(query: str, *, stream_tokens: bool = False) -> dict:
+    """Fresh run state. Every mutable key is reset explicitly so that reusing
+    a thread_id never leaks a previous query's evidence/verdicts into a new
+    one (LangGraph merges new input into the thread's checkpoint state)."""
+    return {
+        "query": query,
+        "subqueries": [],
+        "feedback": {},
+        "evidence": [],
+        "draft": "",
+        "refused": False,
+        "verdicts": [],
+        "unsupported_claims": [],
+        "reflection_count": 0,
+        "citations": [],
+        "answer": "",
+        "trace": [],
+        "stream_tokens": stream_tokens,
+    }

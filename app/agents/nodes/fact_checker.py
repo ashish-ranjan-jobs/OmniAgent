@@ -42,7 +42,7 @@ async def fact_checker_node(state: OmniAgentState, llm: LLMClient) -> dict:
 
     trace_acc: list = []
     result = await llm.complete(
-        "fast",
+        "strong",
         FACT_CHECKER_SYSTEM,
         user,
         json_mode=True,

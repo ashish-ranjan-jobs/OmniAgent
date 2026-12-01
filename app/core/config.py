@@ -30,8 +30,8 @@ class Settings(BaseSettings):
 
     # -- llm backend (OpenAI-compatible endpoint: Ollama / vLLM / API) --------
     llm_base_url: str = "http://localhost:11434/v1"
-    llm_model: str = "llama3.2:3b"  # strong role: synthesis
-    llm_fast_model: str = "llama3.2:3b"  # fast role: planning, verdicts
+    llm_model: str = "llama3.2:3b"  # strong role: synthesis, fact-checking
+    llm_fast_model: str = "llama3.2:3b"  # fast role: planning only
     llm_api_key: str = "ollama"
     llm_timeout_s: float = 120.0
     llm_max_retries: int = 2

@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.agents.graph import build_graph
+from app.agents.state import initial_state
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.session import get_engine
@@ -122,7 +123,7 @@ async def _triad_item(llm: LLMClient, graph, item: dict, thread_id: str) -> dict
     """
     t0 = time.perf_counter()
     result = await graph.ainvoke(
-        {"query": item["query"], "trace": [], "reflection_count": 0},
+        initial_state(item["query"]),
         {"configurable": {"thread_id": thread_id}},
     )
     elapsed = round((time.perf_counter() - t0) * 1000, 1)
@@ -189,20 +190,20 @@ def aggregate_triad(per_item: list[dict]) -> dict:
             sum(x["context_relevance"] for x in scored) / len(scored), 3
         )
         if scored
-        else 0.0,
+        else None,
         "groundedness": round(sum(x["groundedness"] for x in scored) / len(scored), 3)
         if scored
-        else 0.0,
+        else None,
         "answer_relevance": round(
             sum(x["answer_relevance"] for x in scored) / len(scored), 3
         )
         if scored
-        else 0.0,
+        else None,
         "hallucination_rate": round(
             1 - sum(x["groundedness"] for x in scored) / len(scored), 3
         )
         if scored
-        else 0.0,
+        else None,
         "refusal_accuracy": round(
             sum(1 for x in refusals if x["correct_refusal"]) / len(refusals), 3
         )
@@ -238,12 +239,19 @@ async def run_triad(golden: list[dict], max_reflections: int | None = None) -> d
 def reflection_delta(off: dict, on: dict) -> dict:
     """Delta between the reflection-off and reflection-on aggregates (pure)."""
     h_off, h_on = off["hallucination_rate"], on["hallucination_rate"]
-    reduction_pct = round((h_off - h_on) / h_off * 100, 1) if h_off > 0 else None
+    reduction_abs = round(h_off - h_on, 3) if (h_off is not None and h_on is not None) else None
+    reduction_pct = (
+        round((h_off - h_on) / h_off * 100, 1)
+        if (h_off is not None and h_on is not None and h_off > 0)
+        else None
+    )
     refusal_delta = None
     if off["refusal_accuracy"] is not None and on["refusal_accuracy"] is not None:
         refusal_delta = round(on["refusal_accuracy"] - off["refusal_accuracy"], 3)
 
-    def d(key: str) -> float:
+    def d(key: str) -> float | None:
+        if off[key] is None or on[key] is None:
+            return None
         return round(on[key] - off[key], 3)
 
     return {
@@ -255,7 +263,7 @@ def reflection_delta(off: dict, on: dict) -> dict:
         "hallucination_rate": {
             "off": h_off,
             "on": h_on,
-            "reduction_absolute": round(h_off - h_on, 3),
+            "reduction_absolute": reduction_abs,
             "reduction_percent": reduction_pct,
         },
         "answer_relevance_delta": d("answer_relevance"),
@@ -321,13 +329,17 @@ async def run_reflection(golden: list[dict]) -> dict:
     }
 
 
+def _fmt(v: object) -> str:
+    return "n/a" if v is None else str(v)
+
+
 def _triad_md(a: dict) -> list[str]:
     return [
-        f"- context relevance: {a['context_relevance']}",
-        f"- groundedness: {a['groundedness']}",
-        f"- answer relevance: {a['answer_relevance']}",
-        f"- hallucination rate (1 - groundedness): {a['hallucination_rate']}",
-        f"- refusal accuracy (unanswerable): {a['refusal_accuracy']}",
+        f"- context relevance: {_fmt(a['context_relevance'])}",
+        f"- groundedness: {_fmt(a['groundedness'])}",
+        f"- answer relevance: {_fmt(a['answer_relevance'])}",
+        f"- hallucination rate (1 - groundedness): {_fmt(a['hallucination_rate'])}",
+        f"- refusal accuracy (unanswerable): {_fmt(a['refusal_accuracy'])}",
         f"- n scored: {a['n_scored']}, n unanswerable: {a['n_unanswerable']}, "
         f"n errors: {a['n_errors']}",
     ]
