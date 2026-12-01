@@ -68,12 +68,24 @@ async def _stream_draft(llm: LLMClient, user: str) -> tuple[str, list[dict]]:
         parts.append(token)
         if writer is not None:
             writer({"node": "synthesizer", "text": token})
-    return "".join(parts).strip(), [
-        {
+    used_model = getattr(llm, "last_stream_model", None) or llm.model_for("strong")
+    usage = getattr(llm, "last_stream_usage", None)
+    if usage is not None:
+        in_tok, out_tok = usage
+        entry: dict = {
             "node": "synthesizer",
-            "model": llm.model_for("strong"),
+            "model": used_model,
+            "latency_ms": int((time.perf_counter() - start) * 1000),
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+        }
+    else:
+        entry = {
+            "node": "synthesizer",
+            "model": used_model,
             "latency_ms": int((time.perf_counter() - start) * 1000),
             "input_tokens": 0,
-            "output_tokens": len(parts),  # ~one token per delta
+            "output_tokens": len(parts),
+            "tokens_estimated": True,
         }
-    ]
+    return "".join(parts).strip(), [entry]

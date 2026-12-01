@@ -39,10 +39,18 @@ log = get_logger(__name__)
 Role = Literal["fast", "strong"]
 
 _UNSET = object()  # sentinel: "not injected; settings decide"
+_STREAM_ERRORS = (APIConnectionError, APITimeoutError, InternalServerError, APIStatusError)
 
 
 class LLMUnavailableError(RuntimeError):
     """Backend unreachable after retries; surfaces as HTTP 503."""
+
+
+class _StreamFailure(Exception):
+    def __init__(self, exc: Exception, *, sent_any: bool) -> None:
+        super().__init__(str(exc))
+        self.exc = exc
+        self.sent_any = sent_any
 
 
 @dataclass
@@ -102,6 +110,8 @@ class LLMClient:
         self._fallback = fallback
         self._fallback_model = s.llm_fallback_model
         self._roles: dict[str, str] = {"fast": s.llm_fast_model, "strong": s.llm_model}
+        self.last_stream_model: str | None = None
+        self.last_stream_usage: tuple[int, int] | None = None
         attempts = max(1, s.llm_max_retries + 1)
         self._chat = self._retried_chat(self._primary, attempts)
         self._fallback_chat = (
@@ -212,22 +222,73 @@ class LLMClient:
             )
         return result
 
+    async def _open_stream(self, client: object, model: str, system: str, user: str):
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        try:
+            return await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                stream=True,
+                stream_options={"include_usage": True},
+            )
+        except APIStatusError:
+            return await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.2,
+                stream=True,
+            )
+
     async def stream(self, role: Role, system: str, user: str):
-        """Yield text deltas from the primary backend (no mid-stream fallback)."""
+        """Yield text deltas; falls back only before the first token is sent."""
         model = self.model_for(role)
-        response = await self._primary.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=0.2,
-            stream=True,
-        )
-        async for event in response:
-            delta = event.choices[0].delta if event.choices else None
-            if delta is not None and delta.content:
-                yield delta.content
+        self.last_stream_model = model
+        self.last_stream_usage = None
+
+        async def _iter_backend(client: object, used_model: str):
+            sent_any = False
+            try:
+                response = await self._open_stream(client, used_model, system, user)
+                self.last_stream_model = used_model
+                async for event in response:
+                    usage = getattr(event, "usage", None)
+                    if usage is not None:
+                        self.last_stream_usage = (
+                            getattr(usage, "prompt_tokens", 0) or 0,
+                            getattr(usage, "completion_tokens", 0) or 0,
+                        )
+                    choices = getattr(event, "choices", None) or []
+                    delta = choices[0].delta if choices else None
+                    if delta is not None and delta.content:
+                        sent_any = True
+                        yield delta.content
+            except _STREAM_ERRORS as exc:
+                raise _StreamFailure(exc, sent_any=sent_any) from exc
+
+        try:
+            async for token in _iter_backend(self._primary, model):
+                yield token
+        except _StreamFailure as primary_err:
+            if primary_err.sent_any or self._fallback is None:
+                raise LLMUnavailableError(
+                    f"LLM stream failed: {primary_err.exc}"
+                ) from primary_err.exc
+            log.info(
+                "llm_stream_fallback",
+                cause=str(primary_err.exc),
+                model=self._fallback_model,
+            )
+            try:
+                async for token in _iter_backend(self._fallback, self._fallback_model):
+                    yield token
+            except _StreamFailure as fb_err:
+                raise LLMUnavailableError(
+                    f"LLM stream failed (primary: {primary_err.exc}; fallback: {fb_err.exc})"
+                ) from fb_err.exc
 
     async def ping(self) -> bool:
         try:

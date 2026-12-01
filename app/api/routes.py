@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.agents.graph import get_graph
+from app.agents.state import initial_state
 from app.core.logging import get_logger
 from app.db.models import Chunk, Document
 from app.db.session import get_sessionmaker
@@ -30,27 +32,6 @@ class IngestRequest(BaseModel):
 class ResearchRequest(BaseModel):
     query: str = Field(min_length=3, max_length=2000)
     thread_id: str | None = None
-
-
-def _initial_state(query: str, *, stream_tokens: bool = False) -> dict:
-    """Fresh run state. Every mutable key is reset explicitly so that reusing
-    a thread_id never leaks a previous query's evidence/verdicts into a new
-    one (LangGraph merges new input into the thread's checkpoint state)."""
-    return {
-        "query": query,
-        "subqueries": [],
-        "feedback": {},
-        "evidence": [],
-        "draft": "",
-        "refused": False,
-        "verdicts": [],
-        "unsupported_claims": [],
-        "reflection_count": 0,
-        "citations": [],
-        "answer": "",
-        "trace": [],
-        "stream_tokens": stream_tokens,
-    }
 
 
 def _response(thread_id: str, result: dict) -> dict:
@@ -123,7 +104,7 @@ async def research(request: ResearchRequest) -> dict:
     thread_id = request.thread_id or uuid.uuid4().hex
     try:
         result = await graph.ainvoke(
-            _initial_state(request.query),
+            initial_state(request.query),
             {"configurable": {"thread_id": thread_id}},
         )
     except LLMUnavailableError as exc:
@@ -184,7 +165,7 @@ async def research_stream(request: ResearchRequest) -> StreamingResponse:
         started = time.perf_counter()
         try:
             async for mode, payload in graph.astream(
-                _initial_state(request.query, stream_tokens=True),
+                initial_state(request.query, stream_tokens=True),
                 config,
                 stream_mode=["updates", "custom"],
             ):
@@ -205,8 +186,13 @@ async def research_stream(request: ResearchRequest) -> StreamingResponse:
                     **_response(thread_id, result),
                 },
             )
+        except asyncio.CancelledError:
+            raise
         except LLMUnavailableError as exc:
-            yield _sse("error", {"detail": str(exc)})
+            yield _sse("error", {"code": "llm_unavailable", "detail": str(exc)})
+        except Exception:
+            log.exception("research_stream_error", thread_id=thread_id)
+            yield _sse("error", {"code": "internal", "detail": "internal error"})
         yield _sse("done", {"thread_id": thread_id})
 
     return StreamingResponse(
