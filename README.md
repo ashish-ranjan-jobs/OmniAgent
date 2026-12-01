@@ -59,13 +59,28 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 - Unit tests: **40 passed** (RRF math, BM25, config, reflection feedback, tolerant
   JSON parsing, fake-LLM graph behavior incl. reflection termination and refusal,
   token streaming, fallback routing, eval aggregation); `ruff check` clean.
-- Retrieval ablation on the 24-doc corpus (12 golden queries, top-8):
+<!-- BENCHMARKS:START -->
+
+### Phase 1 (v2 corpus, 48 docs, 254 golden queries)
+
+- **Retrieval ablation**: not yet measured (no Postgres/Ollama in CI/sandbox).
+- **Abstention curve**: not yet measured (no Postgres/Ollama in CI/sandbox).
+- **Paired reflection delta**: not yet measured (no Postgres/Ollama in CI/sandbox).
+- **RAGAS**: not yet measured (no Postgres/Ollama in CI/sandbox).
+
+### v1 (unpaired, self-judged)
+
+Retrieval ablation (`evals/results/ablation_20261010_093232.json`, 24-doc corpus, n=12):
 
 | arm | recall@5 | MRR | p50 latency |
 |---|---|---|---|
-| dense | 1.000 | 1.000 | 27.0 ms |
-| dense + bm25 (RRF) | 1.000 | 0.958 | 24.2 ms |
-| dense + bm25 + rerank | 1.000 | 1.000 | 412.7 ms |
+| dense | 1.0 | 1.0 | 35.2 ms |
+| dense+bm25 | 1.0 | 0.9583 | 37.2 ms |
+| dense+bm25+rerank | 1.0 | 1.0 | 240.5 ms |
+
+Reflection v1 (`evals/results/reflection_20261011_152404.json`, unpaired self-judged, 57 queries): groundedness 0.732 -> 0.762 (delta 0.03), refusal accuracy 0.0.
+
+<!-- BENCHMARKS:END -->
 
 Honest read (see `docs/EVALUATION.md`): on a 24-doc corpus of topically distinct
 documents, dense retrieval is at ceiling, so hybrid fusion adds no recall; the RRF

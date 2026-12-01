@@ -1,0 +1,8 @@
+{
+  "ablation": null,
+  "abstention-curve": null,
+  "reflection": null,
+  "ragas": null,
+  "v1_ablation": "evals/results/ablation_20261010_093232.json",
+  "v1_reflection": "evals/results/reflection_20261011_152404.json"
+}
