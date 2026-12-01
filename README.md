@@ -56,9 +56,11 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 - Ingestion convergence live test: edit + delete + add re-ingest returned
   {created 2, skipped 1, chunks_deleted 1, documents_removed 1}; the following
   run was a pure no-op. The index converges to the directory state.
-- Unit tests: **40 passed** (RRF math, BM25, config, reflection feedback, tolerant
-  JSON parsing, fake-LLM graph behavior incl. reflection termination and refusal,
-  token streaming, fallback routing, eval aggregation); `ruff check` clean.
+- Unit tests: **78 passed** (1 optional `ragas` test skipped in core CI; RRF math,
+  BM25, config, reflection feedback, tolerant JSON parsing, fake-LLM graph
+  behavior incl. reflection termination and refusal, token streaming, SSE error/done
+  contract, fallback routing, abstention gates, golden v2 validation, bootstrap/Wilson/
+  AUROC/kappa stats, eval generation/judging); `ruff check` clean.
 <!-- BENCHMARKS:START -->
 
 ### Phase 1 (v2 corpus, 48 docs, 254 golden queries)
@@ -111,7 +113,7 @@ curl -N -X POST http://localhost:8000/api/v1/research/stream \
 make ablation                 # retrieval ablation -> evals/results/
 make eval-reflection          # two-arm groundedness delta (reflection off vs on)
 .venv/bin/python -m app.eval.runner --mode triad   # RAG Triad (needs the LLM backend)
-make test                     # 40 unit tests, no backend required
+make test                     # 78 unit tests, no backend required
 ```
 
 Postman: import `postman/OmniAgent.postman_collection.json` (+ the environment
@@ -147,12 +149,12 @@ app/
   agents/      LangGraph state, nodes, graph, Postgres checkpointer
   api/         FastAPI app, v1 routes, optional API-key middleware
   observability/  Prometheus metrics emitted from the graph trace
-  eval/        ablation + RAG Triad runner, report writer
+  eval/        golden, generate, judge, stats, report, ragas_adapter, runner
 alembic/       migrations (documents, chunks + vector, ingestion_jobs)
 data/sample_corpus/  24 technical docs (12 target + 12 distractors)
-data/adversarial/    24 staged adversarial distractors (merge post-run)
-evals/golden/  57 labelled queries (49 answerable + 8 unanswerable)
-evals/results/ measured reports (JSON + Markdown)
-tests/         40 backend-free unit tests
+data/adversarial/    24 adversarial distractors (ingested via make seed-eval)
+evals/golden/  v1 (57 queries) + v2 (254 queries: 202 answerable, 52 unanswerable)
+evals/results/ measured reports (JSON + Markdown) + CANONICAL.json
+tests/         78 backend-free unit tests (+1 optional ragas test)
 postman/      importable Postman collection + environment (base_url, api_key)
 ```

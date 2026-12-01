@@ -17,7 +17,7 @@ app/retrieval/         dense.py, sparse.py (BM25 cache), rrf.py (pure), rerank.p
 app/agents/            state.py, prompts.py, feedback.py, nodes/*, graph.py, checkpointer.py.
 app/api/              app.py (assembly/middleware/lifespan), routes.py (v1).
 app/observability/     metrics.py (Prometheus collectors).
-app/eval/              runner.py (ablation + triad + report writer).
+app/eval/              golden.py, generate.py, judge.py, stats.py, report.py, ragas_adapter.py, runner.py.
 ```
 
 Dependency direction (enforced by convention, no cycles):
@@ -69,8 +69,9 @@ Every stage of `retrieve()` is independently toggleable (`.env` or explicit
 ## 4. Agent graph state machine
 
 State (`OmniAgentState`, TypedDict, total=False): `query, subqueries, feedback,
-evidence, draft, refused, verdicts, unsupported_claims, reflection_count,
-citations, answer, trace, error`.
+evidence, retrieval_confidence, confidence_signal, draft, refused,
+refusal_reason, verdicts, unsupported_claims, reflection_count, citations,
+answer, trace, stream_tokens, error`. Initialized via `initial_state()`.
 
 ```mermaid
 stateDiagram-v2
@@ -89,21 +90,31 @@ Node semantics (each returns a partial state update; LangGraph merges):
   output: `[original query]` -- the graph always remains runnable. When entering
   from a reflection edge (`feedback.failed_claims` non-empty), the failed claims
   are embedded in the prompt and `reflection_count += 1`.
-- **research**: hybrid retrieve per subquery (max 4); merge by chunk_id keeping
-  the best per-stage score. Across reflection rounds evidence ACCUMULATES:
-  prior evidence keeps its position (citation stability -- the draft's [n]
-  citations must keep pointing at the same text after a reflection round) and
-  new chunks append after it, capped with per-round slack. Every retrieval
-  timing goes into `trace` (no model call).
-- **synthesizer**: refusal gate first -- fewer than `REFUSAL_MIN_EVIDENCE`
-  chunks means `refused: true` and an honest refusal message, no LLM call.
-  Otherwise a grounded draft with `[n]` citations via the strong model.
-- **fact_checker**: skipped entirely when refused. Verdicts are strict
-  ("supported ONLY if the evidence states it explicitly"). Unparseable verdict
-  JSON is **fail-closed**: the whole draft becomes one unsupported claim. This
-  can only cause reflection (bounded), never a silent pass.
-- **finalize**: answer + citations from the evidence list; unsupported claims
-  (if the budget was exhausted) remain visible in the response for honesty.
+- **research**: hybrid retrieve per subquery (max 4, always including the
+  original query on round 0); merge by chunk_id keeping the best per-stage
+  score. On round 0, records `retrieval_confidence` (max cross-encoder score,
+  or max `dense_similarity` if rerank is disabled) and `confidence_signal`,
+  preserved across reflection rounds. Across reflection rounds evidence
+  ACCUMULATES: prior evidence keeps its position (citation stability -- the
+  draft's [n] citations must keep pointing at the same text after a reflection
+  round) and new chunks append after it, capped with per-round slack. Every
+  retrieval timing goes into `trace` (no model call).
+- **synthesizer**: refusal gates first -- fewer than `REFUSAL_MIN_EVIDENCE`
+  chunks (`refusal_reason="insufficient_evidence"`), or `ABSTAIN_ENABLED=true`
+  with `retrieval_confidence` below `ABSTAIN_MIN_RERANK_SCORE` /
+  `ABSTAIN_MIN_DENSE_SIM` (`refusal_reason="low_retrieval_confidence"`),
+  returns `refused: true` and an honest refusal message with no LLM call.
+  Otherwise a grounded draft with `[n]` citations via the strong model; if
+  the model replies `INSUFFICIENT_CONTEXT` (complete or streamed), sets
+  `refused: true` and `refusal_reason="model_abstained"`.
+- **fact_checker**: skipped entirely when refused. Uses the **strong** model
+  role. Verdicts are strict ("supported ONLY if the evidence states it
+  explicitly"). Unparseable verdict JSON is **fail-closed**: the whole draft
+  becomes one unsupported claim. This can only cause reflection (bounded),
+  never a silent pass.
+- **finalize**: answer + citations from the evidence list (or `citations: []`
+  when `refused` is true); unsupported claims (if the budget was exhausted)
+  remain visible in the response for honesty.
 
 Termination proof: the only cycle is fact_checker -> planner, and it requires
 `reflection_count < max_reflections`; `reflection_count` strictly increases per
@@ -173,20 +184,23 @@ Error taxonomy (source -> behavior):
 
 Core: APP_ENV, LOG_LEVEL. API: API_HOST/API_PORT/API_KEY (optional X-API-Key).
 DB: DB_USER/PASSWORD/HOST/PORT/NAME. LLM: LLM_BASE_URL/MODEL/FAST_MODEL/API_KEY/
-TIMEOUT_S/MAX_RETRIES. Models: EMBEDDING_MODEL/DIM, RERANKER_MODEL. Ingestion:
-CHUNK_SIZE/OVERLAP. Retrieval: RETRIEVAL_TOP_K, FUSION_TOP_N, RRF_K, RERANK_TOP_K,
-HYBRID_ENABLED, RERANK_ENABLED. Agents: MAX_REFLECTIONS, REFUSAL_MIN_EVIDENCE.
-Eval: EVAL_GOLDEN_PATH. Every knob has a tested default; env vars override the
-`.env` file (pydantic-settings precedence).
+TIMEOUT_S/MAX_RETRIES/FAMILY. Models: EMBEDDING_MODEL/DIM, RERANKER_MODEL.
+Ingestion: CHUNK_SIZE/OVERLAP. Retrieval: RETRIEVAL_TOP_K, FUSION_TOP_N, RRF_K,
+RERANK_TOP_K, HYBRID_ENABLED, RERANK_ENABLED. Agents: MAX_REFLECTIONS,
+REFUSAL_MIN_EVIDENCE, ABSTAIN_ENABLED, ABSTAIN_MIN_RERANK_SCORE,
+ABSTAIN_MIN_DENSE_SIM. Eval: EVAL_GOLDEN_PATH, EVAL_JUDGE_BASE_URL/MODEL/
+API_KEY/TIMEOUT_S/FAMILY. Every knob has a tested default; env vars override
+the `.env` file (pydantic-settings precedence).
 
 ## 9. Testing strategy
 
-- Unit (19 tests, no backend required; run in CI): RRF math + determinism, BM25
-  ranking with a faked store (fixture note: rank_bm25 IDF degenerates at N=2,
-  fixtures use 6+ docs), config URL assembly, reflection feedback structure,
-  tolerant JSON parsing, and full graph behavior with `FakeLLM`/`FakeRetriever`
-  + `MemorySaver`: refusal on thin evidence, no-reflection when all claims pass,
-  and bounded termination with a budget of 1.
+- Unit (78 unit tests + 1 optional ragas test skipped in core CI, no backend
+  required; run in CI): RRF math + determinism, BM25 ranking with a faked
+  store (fixture note: rank_bm25 IDF degenerates at N=2, fixtures use 6+ docs),
+  config URL assembly, reflection feedback structure, tolerant JSON parsing,
+  SSE contract + stream fallback, abstention gates + sentinels, golden v2
+  validation, bootstrap/Wilson/AUROC/kappa stats, eval generation/judging, and
+  full graph behavior with `FakeLLM`/`FakeRetriever` + `MemorySaver`.
 - Integration (by hand, on the server): migration -> seed (twice) -> live E2E
   query with trace -> ablation -> triad. Results are committed artifacts.
 
@@ -194,14 +208,15 @@ Eval: EVAL_GOLDEN_PATH. Every knob has a tested default; env vars override the
 
 | event | payload | when |
 |---|---|---|
+| token | `{node, text}` | live synthesizer token deltas via LangGraph custom stream |
 | node | `{node, ...compact payload}` | after each graph node completes (planner subqueries; research evidence count + titles; synthesizer draft preview + refused flag; fact-checker claim summary + will_reflect; finalize answer preview) |
 | result | full response contract + `elapsed_ms` | after the run completes (state read via `aget_state`) |
-| error | `{detail}` | LLM backend failure after retries (mid-stream: the HTTP status can no longer change) |
-| done | `{thread_id}` | always terminal |
+| error | `{code, detail}` | `llm_unavailable` on `LLMUnavailableError`; `internal` on unexpected errors (never leaks exception text) |
+| done | `{thread_id}` | always terminal unless `asyncio.CancelledError` |
 
-Implementation: `graph.astream(..., stream_mode="updates")` yields per-node
-updates; a final `aget_state` supplies the full state for `result`. Rationale
-and the token-level upgrade path: ADR-0006.
+Implementation: `graph.astream(..., stream_mode=["updates", "custom"])` yields
+live `token` events and per-node updates; a final `aget_state` supplies the
+full state for `result`. Rationale: ADR-0006.
 
 ## 11. Ingestion convergence (deletion sync)
 
