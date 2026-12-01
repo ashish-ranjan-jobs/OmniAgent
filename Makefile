@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: install db-up db-down migrate seed run test lint ablation eval-triad eval-reflection docker-app teardown-info
+.PHONY: install db-up db-down migrate seed seed-eval run test lint ablation eval-triad eval-reflection docker-app teardown-info
 
 install:
 	$(PIP) install -e ".[dev]"
@@ -17,6 +17,10 @@ migrate:
 
 seed:
 	$(PY) -m app.ingestion.seed data/sample_corpus
+
+seed-eval:
+	$(PY) -m app.ingestion.seed data/sample_corpus
+	$(PY) -m app.ingestion.seed data/adversarial
 
 run:
 	$(PY) -m uvicorn app.main:app --host localhost --port 8000

@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     refusal_min_evidence: int = 3
 
     # -- evaluation -----------------------------------------------------------
-    eval_golden_path: str = "evals/golden/queries.jsonl"
+    eval_golden_path: str = "evals/golden/queries_v2.jsonl"
 
     @property
     def database_url(self) -> str:
