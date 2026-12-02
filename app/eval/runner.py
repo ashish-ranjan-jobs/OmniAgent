@@ -39,6 +39,7 @@ from app.eval.golden import load_golden, stratified_sample
 from app.eval.judge import judge_arm
 from app.eval.report import (  # noqa: F401 - re-exported for tests/callers
     aggregate_triad,
+    assert_single_judge,
     avg_reflections,
     normalize_legacy_v1_rows,
     paired_reflection_summary,
@@ -223,11 +224,24 @@ def export_labels_for_run(
         for row in latest_by_id(read_jsonl(gen_path)).values():
             ev_by_item[(arm, str(row.get("id") or row.get("query")))] = row.get("evidence") or []
 
-    pos_pool: list[dict] = []
-    neg_pool: list[dict] = []
+    all_judged_rows: list[dict] = []
+    rows_by_arm: list[tuple[str, list[dict]]] = []
     for jf in judged_files:
         arm = jf.name.replace(".judged.jsonl", "")
-        for row in latest_by_id(read_jsonl(jf)).values():
+        rows = list(latest_by_id(read_jsonl(jf)).values())
+        rows_by_arm.append((arm, rows))
+        all_judged_rows.extend(rows)
+
+    judge_meta = assert_single_judge(all_judged_rows)
+    if judge_meta is None:
+        manifest_path = run_dir / "manifest.json"
+        if manifest_path.exists():
+            judge_meta = json.loads(manifest_path.read_text(encoding="utf-8")).get("judge")
+
+    pos_pool: list[dict] = []
+    neg_pool: list[dict] = []
+    for arm, rows in rows_by_arm:
+        for row in rows:
             item_id = str(row.get("id") or row.get("query"))
             evidence = ev_by_item.get((arm, item_id), [])
             for c_idx, c in enumerate(row.get("judge_claims") or []):
@@ -270,6 +284,7 @@ def export_labels_for_run(
 
     meta = {
         "run_id": run_id,
+        "judge": judge_meta,
         "requested_n": n,
         "actual_n": len(selected),
         "positive_count": len(pos_sel),
@@ -279,9 +294,9 @@ def export_labels_for_run(
     }
     if len(pos_sel) < half or len(neg_sel) < (n - half):
         log.warning("export_labels_short_stratum", **meta)
-        (out / f"key_{run_id}.meta.json").write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
-        )
+    (out / f"key_{run_id}.meta.json").write_text(
+        json.dumps(meta, indent=2), encoding="utf-8"
+    )
 
     with to_label_path.open("w", encoding="utf-8") as lf, key_path.open(
         "w", encoding="utf-8"
@@ -298,9 +313,10 @@ def export_labels_for_run(
                 )
                 + "\n"
             )
-            kf.write(
-                json.dumps({"item_id": e["item_id"], "judge_supported": e["supported"]}) + "\n"
-            )
+            key_row: dict = {"item_id": e["item_id"], "judge_supported": e["supported"]}
+            if judge_meta is not None:
+                key_row["judge"] = judge_meta
+            kf.write(json.dumps(key_row) + "\n")
     return to_label_path, key_path
 
 
@@ -308,6 +324,11 @@ def compute_judge_agreement(labels_path: Path, key_path: Path, *, seed: int = 0)
     """Compute Cohen's kappa, bootstrap CI, confusion matrix, and PASS/FAIL."""
     label_rows = read_jsonl(labels_path)
     key_rows = read_jsonl(key_path)
+    judge_meta = assert_single_judge(key_rows)
+    if judge_meta is None:
+        meta_path = key_path.with_suffix(".meta.json")
+        if meta_path.exists():
+            judge_meta = json.loads(meta_path.read_text(encoding="utf-8")).get("judge")
     key_map: dict[str, bool] = {}
     for r in key_rows:
         coerced_key = coerce_bool(r.get("judge_supported"))
@@ -371,6 +392,7 @@ def compute_judge_agreement(labels_path: Path, key_path: Path, *, seed: int = 0)
     status = "PASS" if (kappa is not None and kappa >= 0.6) else "FAIL"
     return {
         "mode": "judge-agreement",
+        "judge": judge_meta,
         "n": n,
         "kappa": kappa,
         "ci": ci,
@@ -520,6 +542,7 @@ async def main() -> None:
         sample_ids = [item.get("id") or item["query"] for item in golden]
     elif args.limit:
         golden = golden[: args.limit]
+        sample_ids = [item.get("id") or item["query"] for item in golden]
 
     if args.mode == "ablation":
         manifest = await build_manifest(golden_path=s.eval_golden_path, sample_ids=sample_ids)

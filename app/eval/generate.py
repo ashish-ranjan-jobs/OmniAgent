@@ -173,6 +173,10 @@ def check_manifest_drift(stored: dict, current: dict) -> list[str]:
     for arm, cfg in current_arms.items():
         if arm in stored_arms and stored_arms[arm] != cfg:
             drifts.append(f"arm '{arm}' settings changed: {stored_arms[arm]} -> {cfg}")
+    stored_sample = stored.get("sample_ids")
+    current_sample = current.get("sample_ids")
+    if current_sample is not None and stored_sample != current_sample:
+        drifts.append(f"sample_ids changed: {stored_sample} -> {current_sample}")
     return drifts
 
 

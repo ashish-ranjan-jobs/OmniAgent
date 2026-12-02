@@ -30,21 +30,26 @@ def normalize_legacy_v1_rows(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _assert_single_judge(rows: list[dict]) -> None:
-    """Refuse to aggregate or pair rows scored by different judges."""
-    judges: set[tuple[str | None, str | None]] = set()
+def assert_single_judge(rows: list[dict]) -> dict | None:
+    """Refuse to aggregate or export rows scored by different judges.
+
+    Returns the shared judge metadata dict if present, else None.
+    """
+    judges: dict[tuple[str | None, str | None], dict] = {}
     for row in rows:
         j = row.get("judge")
         if isinstance(j, dict) and j.get("model"):
-            judges.add((j.get("model"), j.get("family")))
+            key = (j.get("model"), j.get("family"))
+            judges[key] = j
     if len(judges) > 1:
         formatted = ", ".join(f"{m} ({f})" for m, f in sorted(judges))
-        raise ValueError(f"Cannot aggregate rows scored by mixed judges: {formatted}")
+        raise ValueError(f"Cannot combine rows scored by mixed judges: {formatted}")
+    return next(iter(judges.values()), None)
 
 
 def aggregate_triad(per_item: list[dict]) -> dict:
     """Aggregate per-item triad scores (pure function: no I/O, testable)."""
-    _assert_single_judge(per_item)
+    assert_single_judge(per_item)
     g_vals = [v for x in per_item if (v := _grounded_val(x)) is not None]
     g_self_vals = [
         float(x["groundedness_self"])
@@ -188,7 +193,7 @@ def paired_reflection_summary(
     seed: int = 0,
 ) -> dict:
     """Compute paired bootstrap CIs, win/tie/loss, exclusions, and Wilson intervals."""
-    _assert_single_judge([*off_rows, *on_rows])
+    assert_single_judge([*off_rows, *on_rows])
     off_map = {_item_key(r): r for r in off_rows}
     on_map = {_item_key(r): r for r in on_rows}
     all_keys = list(dict.fromkeys([*off_map.keys(), *on_map.keys()]))
@@ -405,6 +410,25 @@ def write_reports(
     elif mode == "judge-agreement":
         ci = payload.get("ci") or {}
         cm = payload.get("confusion_matrix") or {}
+        judge = payload.get("judge") or (payload.get("manifest") or {}).get("judge")
+        if isinstance(judge, dict) and judge.get("model"):
+            if judge.get("same_family_judge") is True:
+                lines += [
+                    "> **WARNING (`same_family_judge: true`)**: judge and generator share the same "
+                    "model family or model.",
+                    "",
+                ]
+            elif judge.get("same_family_judge") is None:
+                lines += [
+                    "> **WARNING (`same_family_judge: null`)**: judge family undeclared.",
+                    "",
+                ]
+            lines.append(
+                f"- judge: `{judge.get('model')}` (family={judge.get('family')}, "
+                f"same_family_judge={judge.get('same_family_judge')})"
+            )
+        else:
+            lines.append("- judge: unknown")
         lines += [
             f"- n: {payload.get('n')}",
             f"- Cohen's kappa: {_fmt(payload.get('kappa'))} "

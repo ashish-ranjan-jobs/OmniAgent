@@ -710,3 +710,147 @@ def test_mixed_judges_refused_by_aggregate_and_paired():
         aggregate_triad([row_a, row_b])
     with pytest.raises(ValueError, match="mixed judges"):
         paired_reflection_summary([row_a], [row_b])
+
+
+def test_export_labels_refuses_mixed_judges_and_agreement_names_judge(tmp_path):
+    run_id = "r_mixed"
+    run_dir = tmp_path / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "default.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "q1",
+                        "query": "q1",
+                        "evidence": [{"n": 1, "title": "d1", "content": "c1"}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "q2",
+                        "query": "q2",
+                        "evidence": [{"n": 1, "title": "d2", "content": "c2"}],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    llama_j = {"model": "llama3.2:3b", "family": "llama", "same_family_judge": True}
+    qwen_j = {"model": "qwen2.5:7b", "family": "qwen", "same_family_judge": False}
+    judged_path = run_dir / "default.judged.jsonl"
+    judged_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "q1",
+                        "query": "q1",
+                        "judge": llama_j,
+                        "judge_claims": [{"claim": "c1", "supported": True}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "q2",
+                        "query": "q2",
+                        "judge": qwen_j,
+                        "judge_claims": [{"claim": "c2", "supported": False}],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="mixed judges"):
+        export_labels_for_run(
+            run_id, n=2, seed=0, runs_root=str(tmp_path / "runs"), out_dir=str(tmp_path / "labels")
+        )
+
+    # Now make all rows from qwen2.5:7b -> export records judge & agreement report names it
+    judged_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "q1",
+                        "query": "q1",
+                        "judge": qwen_j,
+                        "judge_claims": [{"claim": "c1", "supported": True}],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "q2",
+                        "query": "q2",
+                        "judge": qwen_j,
+                        "judge_claims": [{"claim": "c2", "supported": False}],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    to_label, key_path = export_labels_for_run(
+        run_id, n=2, seed=0, runs_root=str(tmp_path / "runs"), out_dir=str(tmp_path / "labels")
+    )
+    rows = [json.loads(line) for line in to_label.read_text(encoding="utf-8").splitlines()]
+    key_map = {
+        r["item_id"]: r["judge_supported"]
+        for r in (json.loads(line) for line in key_path.read_text(encoding="utf-8").splitlines())
+    }
+    for r in rows:
+        r["human_supported"] = key_map[r["item_id"]]
+    to_label.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    agr = compute_judge_agreement(to_label, key_path)
+    assert agr["judge"]["model"] == "qwen2.5:7b"
+    _, md_path = write_reports("judge-agreement", agr, out_dir=str(tmp_path / "results"))
+    assert "qwen2.5:7b" in md_path.read_text(encoding="utf-8")
+
+
+async def test_resume_sample_drift_refused_and_no_sample_restores(tmp_path):
+    golden_file = tmp_path / "golden.jsonl"
+    golden_file.write_text('{"id":"q0","query":"q0","unanswerable":false}\n', encoding="utf-8")
+    run_dir = tmp_path / "run_sample"
+    arms = {"default": full_settings_snapshot()}
+    judge = {"model": "qwen", "family": "qwen", "same_family_judge": False}
+
+    m1 = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap=arms,
+        judge_meta=judge,
+        is_resume=False,
+        sample_ids=["q0", "q1"],
+        include_corpus=False,
+    )
+    assert m1["sample_ids"] == ["q0", "q1"]
+
+    # Resuming without passing --sample (sample_ids=None) restores ["q0", "q1"] cleanly
+    m2 = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap=arms,
+        judge_meta=judge,
+        is_resume=True,
+        sample_ids=None,
+        include_corpus=False,
+    )
+    assert m2["sample_ids"] == ["q0", "q1"]
+
+    # Resuming with a different --sample (sample_ids=["q2", "q3"]) must fail
+    with pytest.raises(SystemExit, match="sample_ids changed"):
+        await prepare_run_manifest(
+            run_dir=run_dir,
+            golden_path=str(golden_file),
+            arms_snap=arms,
+            judge_meta=judge,
+            is_resume=True,
+            sample_ids=["q2", "q3"],
+            include_corpus=False,
+        )
