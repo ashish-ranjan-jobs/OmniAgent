@@ -113,6 +113,10 @@ present). Core installs and CI do not require `ragas`.
 - Running 254 items × 2 arms on a CPU 3B model typically takes **tens of hours**.
   Set `LLM_TIMEOUT_S=300` and resume interrupted runs with:
   `python -m app.eval.runner --mode reflection --resume <run_id> --max-item-retries 2`
+- For smoke runs that exercise both answerable and unanswerable questions in
+  proportion, use `--sample` rather than `--limit`:
+  `python -m app.eval.runner --mode reflection --sample 12 --seed 0`
+  (`--limit` remains available for slicing the prefix).
 - **v2 status**: not yet measured (no Postgres/Ollama in this environment).
 
 ## 9. Historical v1 Results (unpaired, self-judged)
@@ -120,9 +124,10 @@ present). Core installs and CI do not require `ragas`.
 Preserved for baseline comparison only — these v1 runs used a 24-doc corpus,
 unpaired aggregates, and self-graded fact-checker verdicts:
 
-- Retrieval ablation (`evals/results/ablation_20261010_093232.json`, n=12):
-  dense `recall@5=1.0, MRR=1.0, p50=35.2 ms`; dense+bm25 `recall@5=1.0, MRR=0.9583, p50=37.2 ms`;
-  dense+bm25+rerank `recall@5=1.0, MRR=1.0, p50=240.5 ms`.
+- Retrieval ablation (`evals/results/ablation_20261010_093121.json`, top-8, n=12):
+  dense `recall@5=1.0, MRR=1.0, p50=27.0 ms`; dense+bm25 `recall@5=1.0, MRR=0.9583, p50=24.2 ms`;
+  dense+bm25+rerank `recall@5=1.0, MRR=1.0, p50=412.7 ms`. (Tight-budget top-3 run:
+  `evals/results/ablation_20261010_093232.json`, rerank `p50=240.5 ms`.)
 - Reflection v1 (`evals/results/reflection_20261011_152404.json`, 57 queries):
   unpaired groundedness `0.732 -> 0.762` (delta `+0.030`), `refusal_accuracy=0.0`
   (because the v1 refusal gate only counted chunks and retrieval always returned >= 5).

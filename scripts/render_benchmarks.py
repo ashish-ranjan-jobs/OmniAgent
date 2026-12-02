@@ -2,7 +2,7 @@
 
 Usage:
   python scripts/render_benchmarks.py          # update README.md in place
-  python scripts/render_benchmarks.py --check  # exit 1 if README.md is out of date
+  python scripts/render_benchmarks.py --check  # exit non-zero if README.md is stale
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
+from app.eval.report import normalize_legacy_v1_rows, paired_reflection_summary
 
 START_MARKER = "<!-- BENCHMARKS:START -->"
 END_MARKER = "<!-- BENCHMARKS:END -->"
@@ -85,22 +87,52 @@ def render_block(canonical_path: Path, root: Path = Path(".")) -> str:
     v1_ab = cfg.get("v1_ablation")
     if v1_ab and (root / v1_ab).exists():
         ab = json.loads((root / v1_ab).read_text(encoding="utf-8"))
-        lines.append(f"Retrieval ablation (`{v1_ab}`, 24-doc corpus, n=12):")
+        lines.append(f"Retrieval ablation (`{v1_ab}`, 24-doc corpus, top-8, n=12):")
         lines.append("")
         lines.append("| arm | recall@5 | MRR | p50 latency |")
         lines.append("|---|---|---|---|")
         for arm, m in ab["arms"].items():
             lines.append(f"| {arm} | {m['recall@5']} | {m['mrr']} | {m['p50_latency_ms']} ms |")
         lines.append("")
+    v1_ab_top3 = cfg.get("v1_ablation_top3")
+    if v1_ab_top3 and (root / v1_ab_top3).exists():
+        ab3 = json.loads((root / v1_ab_top3).read_text(encoding="utf-8"))
+        rerank_p50 = ab3["arms"]["dense+bm25+rerank"]["p50_latency_ms"]
+        lines.append(
+            f"Tight-budget top-3 ablation (`{v1_ab_top3}`, n=12): "
+            f"dense+bm25+rerank p50 {rerank_p50} ms."
+        )
+        lines.append("")
+
     v1_ref = cfg.get("v1_reflection")
     if v1_ref and (root / v1_ref).exists():
         ref = json.loads((root / v1_ref).read_text(encoding="utf-8"))
-        d = ref["delta"]
+        paired = paired_reflection_summary(
+            normalize_legacy_v1_rows(ref["per_item_reflection_off"]),
+            normalize_legacy_v1_rows(ref["per_item_reflection_on"]),
+        )
+        g_self = paired["metrics"]["groundedness_self"]
+        ci = g_self["ci"]
+        sign = "+" if (ci["mean"] or 0) >= 0 else ""
+        lo_sign = "+" if (ci["lo"] or 0) >= 0 else ""
+        hi_sign = "+" if (ci["hi"] or 0) >= 0 else ""
+        conclusion_short = (
+            "measurable difference"
+            if "excludes 0" in g_self["conclusion"]
+            else "no measurable difference"
+        )
         lines.append(
-            f"Reflection v1 (`{v1_ref}`, unpaired self-judged, 57 queries): "
-            f"groundedness {d['groundedness']['off']} -> {d['groundedness']['on']} "
-            f"(delta {d['groundedness']['delta']}), "
+            f"Reflection v1 paired re-analysis (`{v1_ref}`, self-judged): "
+            f"n_paired={g_self['n_paired']}, mean diff {sign}{ci['mean']:.3f}, "
+            f"95% CI [{lo_sign}{ci['lo']:.3f}, {hi_sign}{ci['hi']:.3f}], "
+            f"self-judged, {conclusion_short}; "
             f"refusal accuracy {ref['aggregate_reflection_on']['refusal_accuracy']}."
+        )
+        d = ref["delta"]
+        lines.append("")
+        lines.append(
+            f"unpaired — not for inference: groundedness {d['groundedness']['off']} -> "
+            f"{d['groundedness']['on']} (delta {d['groundedness']['delta']})."
         )
 
     lines.extend(["", END_MARKER])

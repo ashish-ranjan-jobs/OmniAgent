@@ -56,7 +56,7 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 - Ingestion convergence live test: edit + delete + add re-ingest returned
   {created 2, skipped 1, chunks_deleted 1, documents_removed 1}; the following
   run was a pure no-op. The index converges to the directory state.
-- Unit tests: **78 passed** (1 optional `ragas` test skipped in core CI; RRF math,
+- Unit tests: **111 passed** (1 optional `ragas` test skipped in core CI; RRF math,
   BM25, config, reflection feedback, tolerant JSON parsing, fake-LLM graph
   behavior incl. reflection termination and refusal, token streaming, SSE error/done
   contract, fallback routing, abstention gates, golden v2 validation, bootstrap/Wilson/
@@ -72,15 +72,19 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 
 ### v1 (unpaired, self-judged)
 
-Retrieval ablation (`evals/results/ablation_20261010_093232.json`, 24-doc corpus, n=12):
+Retrieval ablation (`evals/results/ablation_20261010_093121.json`, 24-doc corpus, top-8, n=12):
 
 | arm | recall@5 | MRR | p50 latency |
 |---|---|---|---|
-| dense | 1.0 | 1.0 | 35.2 ms |
-| dense+bm25 | 1.0 | 0.9583 | 37.2 ms |
-| dense+bm25+rerank | 1.0 | 1.0 | 240.5 ms |
+| dense | 1.0 | 1.0 | 27.0 ms |
+| dense+bm25 | 1.0 | 0.9583 | 24.2 ms |
+| dense+bm25+rerank | 1.0 | 1.0 | 412.7 ms |
 
-Reflection v1 (`evals/results/reflection_20261011_152404.json`, unpaired self-judged, 57 queries): groundedness 0.732 -> 0.762 (delta 0.03), refusal accuracy 0.0.
+Tight-budget top-3 ablation (`evals/results/ablation_20261010_093232.json`, n=12): dense+bm25+rerank p50 240.5 ms.
+
+Reflection v1 paired re-analysis (`evals/results/reflection_20261011_152404.json`, self-judged): n_paired=40, mean diff +0.039, 95% CI [-0.086, +0.164], self-judged, no measurable difference; refusal accuracy 0.0.
+
+unpaired — not for inference: groundedness 0.732 -> 0.762 (delta 0.03).
 
 <!-- BENCHMARKS:END -->
 
@@ -113,7 +117,7 @@ curl -N -X POST http://localhost:8000/api/v1/research/stream \
 make ablation                 # retrieval ablation -> evals/results/
 make eval-reflection          # two-arm groundedness delta (reflection off vs on)
 .venv/bin/python -m app.eval.runner --mode triad   # RAG Triad (needs the LLM backend)
-make test                     # 78 unit tests, no backend required
+make test                     # 111 unit tests, no backend required
 ```
 
 Postman: import `postman/OmniAgent.postman_collection.json` (+ the environment
@@ -155,6 +159,6 @@ data/sample_corpus/  24 technical docs (12 target + 12 distractors)
 data/adversarial/    24 adversarial distractors (ingested via make seed-eval)
 evals/golden/  v1 (57 queries) + v2 (254 queries: 202 answerable, 52 unanswerable)
 evals/results/ measured reports (JSON + Markdown) + CANONICAL.json
-tests/         78 backend-free unit tests (+1 optional ragas test)
+tests/         111 backend-free unit tests (+1 optional ragas test)
 postman/      importable Postman collection + environment (base_url, api_key)
 ```

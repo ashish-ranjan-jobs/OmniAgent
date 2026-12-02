@@ -194,7 +194,7 @@ the `.env` file (pydantic-settings precedence).
 
 ## 9. Testing strategy
 
-- Unit (78 unit tests + 1 optional ragas test skipped in core CI, no backend
+- Unit (111 unit tests + 1 optional ragas test skipped in core CI, no backend
   required; run in CI): RRF math + determinism, BM25 ranking with a faked
   store (fixture note: rank_bm25 IDF degenerates at N=2, fixtures use 6+ docs),
   config URL assembly, reflection feedback structure, tolerant JSON parsing,
@@ -208,7 +208,7 @@ the `.env` file (pydantic-settings precedence).
 
 | event | payload | when |
 |---|---|---|
-| token | `{node, text}` | live synthesizer token deltas via LangGraph custom stream |
+| token | `{node, text}` | live synthesizer token deltas via LangGraph custom stream (may carry `INSUFFICIENT_CONTEXT` before `result` arrives with `refused: true`) |
 | node | `{node, ...compact payload}` | after each graph node completes (planner subqueries; research evidence count + titles; synthesizer draft preview + refused flag; fact-checker claim summary + will_reflect; finalize answer preview) |
 | result | full response contract + `elapsed_ms` | after the run completes (state read via `aget_state`) |
 | error | `{code, detail}` | `llm_unavailable` on `LLMUnavailableError`; `internal` on unexpected errors (never leaks exception text) |
