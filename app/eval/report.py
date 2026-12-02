@@ -30,8 +30,21 @@ def normalize_legacy_v1_rows(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _assert_single_judge(rows: list[dict]) -> None:
+    """Refuse to aggregate or pair rows scored by different judges."""
+    judges: set[tuple[str | None, str | None]] = set()
+    for row in rows:
+        j = row.get("judge")
+        if isinstance(j, dict) and j.get("model"):
+            judges.add((j.get("model"), j.get("family")))
+    if len(judges) > 1:
+        formatted = ", ".join(f"{m} ({f})" for m, f in sorted(judges))
+        raise ValueError(f"Cannot aggregate rows scored by mixed judges: {formatted}")
+
+
 def aggregate_triad(per_item: list[dict]) -> dict:
     """Aggregate per-item triad scores (pure function: no I/O, testable)."""
+    _assert_single_judge(per_item)
     g_vals = [v for x in per_item if (v := _grounded_val(x)) is not None]
     g_self_vals = [
         float(x["groundedness_self"])
@@ -175,6 +188,7 @@ def paired_reflection_summary(
     seed: int = 0,
 ) -> dict:
     """Compute paired bootstrap CIs, win/tie/loss, exclusions, and Wilson intervals."""
+    _assert_single_judge([*off_rows, *on_rows])
     off_map = {_item_key(r): r for r in off_rows}
     on_map = {_item_key(r): r for r in on_rows}
     all_keys = list(dict.fromkeys([*off_map.keys(), *on_map.keys()]))

@@ -384,6 +384,30 @@ def _resolve_run_dir(run_arg: str | None, resume_arg: str | None) -> tuple[str, 
     return run_id, Path("evals/runs") / run_id
 
 
+def _record_judge_history(manifest: dict, judge_meta: dict) -> dict:
+    """Update manifest['judge'] to the active judge and append to judge_history."""
+    history = list(manifest.get("judge_history") or [])
+    if not history and isinstance(manifest.get("judge"), dict):
+        history.append(
+            {
+                "timestamp_utc": manifest.get("timestamp_utc", datetime.now(UTC).isoformat()),
+                **manifest["judge"],
+            }
+        )
+    last = history[-1] if history else None
+    same_as_last = (
+        last is not None
+        and last.get("model") == judge_meta.get("model")
+        and last.get("family") == judge_meta.get("family")
+        and last.get("same_family_judge") == judge_meta.get("same_family_judge")
+    )
+    if not same_as_last:
+        history.append({"timestamp_utc": datetime.now(UTC).isoformat(), **judge_meta})
+    manifest["judge"] = judge_meta
+    manifest["judge_history"] = history
+    return manifest
+
+
 async def prepare_run_manifest(
     *,
     run_dir: Path,
@@ -422,9 +446,13 @@ async def prepare_run_manifest(
                     {"timestamp": datetime.now(UTC).isoformat(), "diff": drifts}
                 )
                 stored["resume_overrides"] = overrides
-                manifest_path.write_text(json.dumps(stored, indent=2), encoding="utf-8")
+        _record_judge_history(stored, judge_meta)
+        manifest_path.write_text(json.dumps(stored, indent=2), encoding="utf-8")
         return stored
 
+    current["judge_history"] = [
+        {"timestamp_utc": current["timestamp_utc"], **judge_meta}
+    ]
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(current, indent=2), encoding="utf-8")
     return current
@@ -560,7 +588,7 @@ async def main() -> None:
         interleaved=(True if args.mode == "reflection" else None),
         sample_ids=sample_ids,
     )
-    if args.mode == "reflection" and manifest.get("sample_ids"):
+    if manifest.get("sample_ids"):
         id_set = set(manifest["sample_ids"])
         golden = [
             x
@@ -583,7 +611,7 @@ async def main() -> None:
                 run_dir=run_dir,
                 max_item_retries=args.max_item_retries,
             )
-        judged = await judge_arm("default", run_dir, judge_llm)
+        judged = await judge_arm("default", run_dir, judge_llm, judge_meta=judge_meta)
         agg = aggregate_triad(judged)
         payload = {
             "mode": "triad",
@@ -614,8 +642,12 @@ async def main() -> None:
                 run_dir=run_dir,
                 max_item_retries=args.max_item_retries,
             )
-        judged_off = await judge_arm("reflection_off", run_dir, judge_llm)
-        judged_on = await judge_arm("reflection_on", run_dir, judge_llm)
+        judged_off = await judge_arm(
+            "reflection_off", run_dir, judge_llm, judge_meta=judge_meta
+        )
+        judged_on = await judge_arm(
+            "reflection_on", run_dir, judge_llm, judge_meta=judge_meta
+        )
         agg_off = aggregate_triad(judged_off)
         agg_on = aggregate_triad(judged_on)
         paired = paired_reflection_summary(judged_off, judged_on)

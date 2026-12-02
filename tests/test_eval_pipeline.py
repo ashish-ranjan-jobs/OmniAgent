@@ -22,7 +22,7 @@ from app.eval.judge import (
     _validate_grounded,
     judge_arm,
 )
-from app.eval.report import paired_reflection_summary, write_reports
+from app.eval.report import aggregate_triad, paired_reflection_summary, write_reports
 from app.eval.runner import (
     compute_abstention_curve,
     compute_judge_agreement,
@@ -568,6 +568,11 @@ async def test_export_labels_short_stratum_meta_and_judge_terminal_skip(tmp_path
                     {
                         "id": "q1",
                         "query": "q1",
+                        "judge": {
+                            "model": "llama3.2:3b",
+                            "family": "unknown",
+                            "same_family_judge": None,
+                        },
                         "judge_claims": [{"claim": "c1", "supported": True}],
                         "judge_errors": {},
                         "error": None,
@@ -577,6 +582,11 @@ async def test_export_labels_short_stratum_meta_and_judge_terminal_skip(tmp_path
                     {
                         "id": "q2",
                         "query": "q2",
+                        "judge": {
+                            "model": "llama3.2:3b",
+                            "family": "unknown",
+                            "same_family_judge": None,
+                        },
                         "judge_errors": {"context_relevance": "no_evidence"},
                         "error": None,
                     }
@@ -612,3 +622,91 @@ async def test_export_labels_short_stratum_meta_and_judge_terminal_skip(tmp_path
     cj = CountingJudge()
     await judge_arm("default", run_dir, cj)
     assert cj.calls == 0
+
+
+async def test_rejudge_rescores_with_new_judge_and_updates_manifest_history(tmp_path):
+    run_dir = tmp_path / "run_rejudge"
+    run_dir.mkdir(parents=True)
+    (run_dir / "default.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q1",
+                "query": "what is rrf?",
+                "unanswerable": False,
+                "arm": "default",
+                "answer": "RRF uses ranks [1].",
+                "refused": False,
+                "evidence": [{"n": 1, "title": "rrf", "content": "RRF uses ranks."}],
+                "self_verdicts": [],
+                "error": None,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    class NamedJudge(_FakeJudgeLLM):
+        def __init__(self, model_name: str):
+            super().__init__()
+            self._roles = {"fast": model_name, "strong": model_name}
+
+    meta_a = {"model": "llama3.2:3b", "family": "llama", "same_family_judge": True}
+    meta_b = {"model": "qwen2.5:7b", "family": "qwen", "same_family_judge": False}
+    golden_file = tmp_path / "golden.jsonl"
+    golden_file.write_text('{"id":"q1","query":"what is rrf?","unanswerable":false}\n')
+
+    m1 = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap={"default": full_settings_snapshot()},
+        judge_meta=meta_a,
+        is_resume=False,
+        sample_ids=["q1"],
+        include_corpus=False,
+    )
+    assert m1["judge"] == meta_a
+    assert len(m1["judge_history"]) == 1
+
+    rows_a = await judge_arm("default", run_dir, NamedJudge("llama3.2:3b"), judge_meta=meta_a)
+    assert rows_a[0]["judge"] == meta_a
+
+    # Re-judge with stronger judge B: rows from judge A must be re-scored and manifest updated
+    m2 = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap={"default": full_settings_snapshot()},
+        judge_meta=meta_b,
+        is_resume=False,
+        include_corpus=False,
+    )
+    assert m2["judge"] == meta_b
+    assert [h["model"] for h in m2["judge_history"]] == ["llama3.2:3b", "qwen2.5:7b"]
+    assert m2["sample_ids"] == ["q1"]
+
+    rows_b = await judge_arm("default", run_dir, NamedJudge("qwen2.5:7b"), judge_meta=meta_b)
+    assert rows_b[0]["judge"] == meta_b
+
+
+def test_mixed_judges_refused_by_aggregate_and_paired():
+    row_a = {
+        "id": "q1",
+        "query": "q1",
+        "unanswerable": False,
+        "groundedness_judge": 1.0,
+        "answer_relevance": 1.0,
+        "context_relevance": 1.0,
+        "judge": {"model": "llama3.2:3b", "family": "llama", "same_family_judge": True},
+    }
+    row_b = {
+        "id": "q2",
+        "query": "q2",
+        "unanswerable": False,
+        "groundedness_judge": 0.5,
+        "answer_relevance": 1.0,
+        "context_relevance": 1.0,
+        "judge": {"model": "qwen2.5:7b", "family": "qwen", "same_family_judge": False},
+    }
+    with pytest.raises(ValueError, match="mixed judges"):
+        aggregate_triad([row_a, row_b])
+    with pytest.raises(ValueError, match="mixed judges"):
+        paired_reflection_summary([row_a], [row_b])

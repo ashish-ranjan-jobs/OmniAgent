@@ -107,8 +107,28 @@ def _self_groundedness(row: dict) -> float | None:
     return round(sum(1 for v in verdicts if v.get("supported")) / len(verdicts), 3)
 
 
-async def judge_item(judge_llm: LLMClient, row: dict) -> dict:
+def _judge_stamp(judge_llm: LLMClient, judge_meta: dict | None) -> dict:
+    if judge_meta is not None:
+        return {
+            "model": judge_meta.get("model") or judge_llm.model_for("strong"),
+            "family": judge_meta.get("family"),
+            "same_family_judge": judge_meta.get("same_family_judge"),
+        }
+    return {
+        "model": judge_llm.model_for("strong"),
+        "family": "unknown",
+        "same_family_judge": None,
+    }
+
+
+async def judge_item(
+    judge_llm: LLMClient,
+    row: dict,
+    *,
+    judge_meta: dict | None = None,
+) -> dict:
     """Score one generated run row with the independent judge."""
+    stamp = _judge_stamp(judge_llm, judge_meta)
     base = {
         "id": row.get("id"),
         "query": row["query"],
@@ -119,6 +139,7 @@ async def judge_item(judge_llm: LLMClient, row: dict) -> dict:
         "reflection_count": row.get("reflection_count", 0),
         "latency_ms": row.get("latency_ms", 0.0),
         "error": row.get("error"),
+        "judge": stamp,
         "judge_errors": {},
     }
     if row.get("error"):
@@ -203,8 +224,14 @@ async def judge_arm(
     arm_name: str,
     run_dir: Path,
     judge_llm: LLMClient,
+    *,
+    judge_meta: dict | None = None,
 ) -> list[dict]:
-    """Score `<arm>.jsonl` and write `<arm>.judged.jsonl`, resuming if present."""
+    """Score `<arm>.jsonl` and write `<arm>.judged.jsonl`, resuming if present.
+
+    Re-scores any row previously judged by a different judge model or family.
+    """
+    stamp = _judge_stamp(judge_llm, judge_meta)
     in_path = run_dir / f"{arm_name}.jsonl"
     out_path = run_dir / f"{arm_name}.judged.jsonl"
     gen_rows = list(latest_by_id(read_jsonl(in_path)).values())
@@ -215,12 +242,17 @@ async def judge_arm(
             item_id = row.get("id") or row.get("query")
             prev = existing_judged.get(item_id)
             if prev is not None and not prev.get("error"):
+                prev_judge = prev.get("judge") or {}
+                same_judge = (
+                    prev_judge.get("model") == stamp["model"]
+                    and prev_judge.get("family") == stamp["family"]
+                )
                 prev_errs = set((prev.get("judge_errors") or {}).values())
-                if prev_errs.issubset(TERMINAL_JUDGE_ERRORS):
+                if same_judge and prev_errs.issubset(TERMINAL_JUDGE_ERRORS):
                     continue
-            scored = await judge_item(judge_llm, row)
+            scored = await judge_item(judge_llm, row, judge_meta=stamp)
             fh.write(json.dumps(scored) + "\n")
             fh.flush()
-            log.info("judge_item_done", arm=arm_name, id=item_id)
+            log.info("judge_item_done", arm=arm_name, id=item_id, judge=stamp["model"])
 
     return list(latest_by_id(read_jsonl(out_path)).values())
