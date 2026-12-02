@@ -9,7 +9,7 @@ def _scored(grounded=1.0, ctx=1.0, ans=1.0, refl=0):
     return {
         "query": "q",
         "context_relevance": ctx,
-        "groundedness": grounded,
+        "groundedness_judge": grounded,
         "answer_relevance": ans,
         "reflections": refl,
         "refused": False,

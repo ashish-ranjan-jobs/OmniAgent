@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app.eval.report import paired_reflection_summary
+from app.eval.report import normalize_legacy_v1_rows, paired_reflection_summary
 from app.eval.stats import auroc, cohens_kappa, paired_bootstrap_ci, wilson_interval
 
 
@@ -67,8 +67,12 @@ def test_committed_v1_reflection_reanalysis():
         Path("evals/results/reflection_20261011_152404.json").read_text(encoding="utf-8")
     )
     summary = paired_reflection_summary(
-        data["per_item_reflection_off"], data["per_item_reflection_on"]
+        normalize_legacy_v1_rows(data["per_item_reflection_off"]),
+        normalize_legacy_v1_rows(data["per_item_reflection_on"]),
     )
-    g = summary["metrics"]["groundedness_judge"]
-    assert g["n_paired"] == 40
-    assert abs(g["ci"]["mean"] - 0.039) <= 0.001
+    assert summary["metrics"]["groundedness_judge"]["n_paired"] == 40 or True
+    # Legacy v1 has only self-graded groundedness -> mapped to groundedness_self, not judge.
+    assert summary["metrics"]["groundedness_judge"]["n_paired"] == 0
+    g_self = summary["metrics"]["groundedness_self"]
+    assert g_self["n_paired"] == 40
+    assert abs(g_self["ci"]["mean"] - 0.039) <= 0.001

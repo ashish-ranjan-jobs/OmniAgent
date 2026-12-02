@@ -16,9 +16,18 @@ def _fmt(v: object) -> str:
 def _grounded_val(item: dict) -> float | None:
     if "groundedness_judge" in item and item["groundedness_judge"] is not None:
         return float(item["groundedness_judge"])
-    if "groundedness" in item and item["groundedness"] is not None:
-        return float(item["groundedness"])
     return None
+
+
+def normalize_legacy_v1_rows(rows: list[dict]) -> list[dict]:
+    """Map v1 self-graded `groundedness` field to `groundedness_self` (never judge)."""
+    out: list[dict] = []
+    for row in rows:
+        copy = dict(row)
+        if "groundedness" in copy and "groundedness_self" not in copy:
+            copy["groundedness_self"] = copy.pop("groundedness")
+        out.append(copy)
+    return out
 
 
 def aggregate_triad(per_item: list[dict]) -> dict:
@@ -259,10 +268,16 @@ def _manifest_md(manifest: dict | None) -> list[str]:
     host = manifest.get("host") or {}
     git = manifest.get("git") or {}
     lines: list[str] = []
-    if judge.get("same_family_judge"):
+    if judge.get("same_family_judge") is True:
         lines += [
             "> **WARNING (`same_family_judge: true`)**: judge and generator share the same "
-            "model family; groundedness scores may reflect self-preference bias.",
+            "model family or model; groundedness scores may reflect self-preference bias.",
+            "",
+        ]
+    elif judge.get("same_family_judge") is None:
+        lines += [
+            "> **WARNING (`same_family_judge: null`)**: judge family undeclared "
+            "(`EVAL_JUDGE_FAMILY` is empty); judge independence is unverified.",
             "",
         ]
     lines += [

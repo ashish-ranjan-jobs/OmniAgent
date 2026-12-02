@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 from app.core.logging import get_logger
 from app.eval.generate import latest_by_id, read_jsonl
-from app.llm.client import LLMClient, LLMUnavailableError, parse_json
+from app.llm.client import LLMClient, coerce_bool, parse_json
 
 log = get_logger(__name__)
+
+TERMINAL_JUDGE_ERRORS = frozenset(
+    {"no_evidence", "missing_answer_or_evidence", "empty_answer"}
+)
 
 TRIAD_CONTEXT = (
     "You judge retrieval quality. Given a question and numbered passages, "
@@ -46,8 +51,10 @@ async def _call_and_parse(
             )
         try:
             resp = await judge_llm.complete("strong", system, prompt, json_mode=True)
-        except LLMUnavailableError as exc:
-            return None, str(exc)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {exc}"
         data = parse_json(resp.text)
         parsed = validator(data)
         if parsed is not None:
@@ -55,13 +62,19 @@ async def _call_and_parse(
     return None, "unparseable_judge_output"
 
 
-def _validate_context(data: object) -> list[int] | None:
+def _validate_context(data: object, n_passages: int) -> list[int] | None:
     if not isinstance(data, dict):
         return None
     rel = data.get("relevance")
-    if not isinstance(rel, list) or not rel:
+    if not isinstance(rel, list) or len(rel) != n_passages:
         return None
-    return [1 if x else 0 for x in rel]
+    parsed: list[int] = []
+    for x in rel:
+        b = coerce_bool(x)
+        if b is None:
+            return None
+        parsed.append(1 if b else 0)
+    return parsed
 
 
 def _validate_grounded(data: object) -> list[dict] | None:
@@ -72,15 +85,19 @@ def _validate_grounded(data: object) -> list[dict] | None:
         return None
     out: list[dict] = []
     for c in claims:
-        if isinstance(c, dict) and c.get("claim") and "supported" in c:
-            out.append({"claim": str(c["claim"]), "supported": bool(c["supported"])})
+        if not isinstance(c, dict) or not c.get("claim") or "supported" not in c:
+            continue
+        sup = coerce_bool(c.get("supported"))
+        if sup is None:
+            return None
+        out.append({"claim": str(c["claim"]), "supported": sup})
     return out if out else None
 
 
 def _validate_answer(data: object) -> bool | None:
     if not isinstance(data, dict) or "relevant" not in data:
         return None
-    return bool(data["relevant"])
+    return coerce_bool(data["relevant"])
 
 
 def _self_groundedness(row: dict) -> float | None:
@@ -128,11 +145,12 @@ async def judge_item(judge_llm: LLMClient, row: dict) -> dict:
             f"[{ev.get('n', i)}] {(ev.get('content') or '')[:300]}"
             for i, ev in enumerate(evidence, 1)
         )
+        n_passages = len(evidence)
         rel_list, err = await _call_and_parse(
             judge_llm,
             TRIAD_CONTEXT,
-            f"Question: {row['query']}\nPassages:\n{blocks}",
-            _validate_context,
+            f"Question: {row['query']}\nPassages ({n_passages} total):\n{blocks}",
+            lambda d, n=n_passages: _validate_context(d, n),
         )
         if err:
             base["judge_errors"]["context_relevance"] = err
@@ -196,8 +214,10 @@ async def judge_arm(
         for row in gen_rows:
             item_id = row.get("id") or row.get("query")
             prev = existing_judged.get(item_id)
-            if prev is not None and not prev.get("error") and not prev.get("judge_errors"):
-                continue
+            if prev is not None and not prev.get("error"):
+                prev_errs = set((prev.get("judge_errors") or {}).values())
+                if prev_errs.issubset(TERMINAL_JUDGE_ERRORS):
+                    continue
             scored = await judge_item(judge_llm, row)
             fh.write(json.dumps(scored) + "\n")
             fh.flush()
