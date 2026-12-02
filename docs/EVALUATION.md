@@ -116,7 +116,16 @@ present). Core installs and CI do not require `ragas`.
 - For smoke runs that exercise both answerable and unanswerable questions in
   proportion, use `--sample` rather than `--limit`:
   `python -m app.eval.runner --mode reflection --sample 12 --seed 0`
-  (`--limit` remains available for slicing the prefix).
+  (`--limit` remains available for slicing the prefix). Both `--mode triad`
+  and `--mode reflection` restore `manifest["sample_ids"]` automatically on
+  `--resume`.
+- **Re-judging an existing run**: pass `--run <run_id>` with updated
+  `EVAL_JUDGE_*` settings (e.g. `python -m app.eval.runner --mode reflection --run <run_id>`).
+  Each judged row records its judge (`model`, `family`, `same_family_judge`),
+  rows scored by a different judge are re-scored automatically, mixed-judge
+  aggregation is rejected, and `manifest.json` appends the new judge to
+  `judge_history` while updating `manifest["judge"]` to the judge that scored
+  the report.
 - **v2 status**: not yet measured (no Postgres/Ollama in this environment).
 
 ## 9. Historical v1 Results (unpaired, self-judged)

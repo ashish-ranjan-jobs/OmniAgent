@@ -194,7 +194,7 @@ the `.env` file (pydantic-settings precedence).
 
 ## 9. Testing strategy
 
-- Unit (111 unit tests + 1 optional ragas test skipped in core CI, no backend
+- Unit (113 unit tests + 1 optional ragas test skipped in core CI, no backend
   required; run in CI): RRF math + determinism, BM25 ranking with a faked
   store (fixture note: rank_bm25 IDF degenerates at N=2, fixtures use 6+ docs),
   config URL assembly, reflection feedback structure, tolerant JSON parsing,
