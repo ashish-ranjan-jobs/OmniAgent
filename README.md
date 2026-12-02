@@ -56,7 +56,7 @@ Host: Ubuntu 24.04, 2 vCPU AMD EPYC, 7.8 GB RAM, no GPU. All models run locally
 - Ingestion convergence live test: edit + delete + add re-ingest returned
   {created 2, skipped 1, chunks_deleted 1, documents_removed 1}; the following
   run was a pure no-op. The index converges to the directory state.
-- Unit tests: **113 passed** (1 optional `ragas` test skipped in core CI; RRF math,
+- Unit tests: **116 passed** (1 optional `ragas` test skipped in core CI; RRF math,
   BM25, config, reflection feedback, tolerant JSON parsing, fake-LLM graph
   behavior incl. reflection termination and refusal, token streaming, SSE error/done
   contract, fallback routing, abstention gates, golden v2 validation, bootstrap/Wilson/
@@ -117,7 +117,7 @@ curl -N -X POST http://localhost:8000/api/v1/research/stream \
 make ablation                 # retrieval ablation -> evals/results/
 make eval-reflection          # two-arm groundedness delta (reflection off vs on)
 .venv/bin/python -m app.eval.runner --mode triad   # RAG Triad (needs the LLM backend)
-make test                     # 113 unit tests, no backend required
+make test                     # 116 unit tests, no backend required
 ```
 
 Postman: import `postman/OmniAgent.postman_collection.json` (+ the environment
@@ -159,6 +159,6 @@ data/sample_corpus/  24 technical docs (12 target + 12 distractors)
 data/adversarial/    24 adversarial distractors (ingested via make seed-eval)
 evals/golden/  v1 (57 queries) + v2 (254 queries: 202 answerable, 52 unanswerable)
 evals/results/ measured reports (JSON + Markdown) + CANONICAL.json
-tests/         113 backend-free unit tests (+1 optional ragas test)
+tests/         116 backend-free unit tests (+1 optional ragas test)
 postman/      importable Postman collection + environment (base_url, api_key)
 ```

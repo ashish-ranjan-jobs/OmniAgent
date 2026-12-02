@@ -123,9 +123,9 @@ present). Core installs and CI do not require `ragas`.
   `EVAL_JUDGE_*` settings (e.g. `python -m app.eval.runner --mode reflection --run <run_id>`).
   Each judged row records its judge (`model`, `family`, `same_family_judge`),
   rows scored by a different judge are re-scored automatically, mixed-judge
-  aggregation is rejected, and `manifest.json` appends the new judge to
-  `judge_history` while updating `manifest["judge"]` to the judge that scored
-  the report.
+  aggregation or label export is rejected, and `manifest.json` updates
+  `manifest["judge"]` to the latest judge while keeping the full sequence
+  (starting with `judge_history[0]` as the original judge) in `judge_history`.
 - **v2 status**: not yet measured (no Postgres/Ollama in this environment).
 
 ## 9. Historical v1 Results (unpaired, self-judged)
