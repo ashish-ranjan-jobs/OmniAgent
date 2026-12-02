@@ -33,7 +33,7 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 
 log = get_logger(__name__)
@@ -374,54 +374,62 @@ class LLMClient:
             return False
 
 
-def build_judge_client() -> tuple[LLMClient, dict]:
-    """Build the evaluation judge client and metadata.
+def resolve_judge_config(s: Settings | None = None) -> tuple[dict, dict]:
+    """Resolve judge connection config and provenance metadata in one place.
 
-    Falls back to the generator endpoint when EVAL_JUDGE_BASE_URL or
-    EVAL_JUDGE_MODEL is empty, flagging same_family_judge=True.
-    When an endpoint is configured without EVAL_JUDGE_FAMILY, sets
-    same_family_judge=None (undeclared). If the judge model matches either
-    generator role model, sets same_family_judge=True regardless of family.
+    Used by both `build_judge_client` and `ragas_adapter` so main eval runs and
+    RAGAS always execute against and report the exact same judge model/endpoint.
     """
-    s = get_settings()
-    if s.eval_judge_base_url and s.eval_judge_model:
-        client = LLMClient.for_endpoint(
-            s.eval_judge_base_url,
-            s.eval_judge_api_key,
-            s.eval_judge_model,
-            s.eval_judge_timeout_s,
-            temperature=0.0,
-        )
-        declared_family = s.eval_judge_family.strip()
-        judge_model = s.eval_judge_model.strip()
-        same_model = judge_model in {s.llm_model.strip(), s.llm_fast_model.strip()}
+    cfg = s or get_settings()
+    custom_url = cfg.eval_judge_base_url.strip()
+    custom_model = cfg.eval_judge_model.strip()
+    custom_key = cfg.eval_judge_api_key.strip()
+    declared_family = cfg.eval_judge_family.strip()
+
+    base_url = custom_url or cfg.llm_base_url
+    model = custom_model or cfg.llm_model
+    api_key = custom_key or cfg.llm_api_key or "ollama"
+    timeout_s = cfg.eval_judge_timeout_s or cfg.llm_timeout_s
+
+    using_custom = bool(custom_url or custom_model)
+    if not using_custom:
+        family = declared_family or cfg.llm_family
+        same_family: bool | None = True
+    else:
+        same_model = model in {cfg.llm_model.strip(), cfg.llm_fast_model.strip()}
         if same_model:
-            family = declared_family or s.llm_family
-            same_family: bool | None = True
+            family = declared_family or cfg.llm_family
+            same_family = True
         elif not declared_family:
             family = "unknown"
             same_family = None
         else:
             family = declared_family
-            same_family = family.lower() == s.llm_family.strip().lower()
-        return client, {
-            "model": client.model_for("strong"),
-            "family": family,
-            "family_declared": bool(declared_family),
-            "same_family_judge": same_family,
-        }
+            same_family = family.lower() == cfg.llm_family.strip().lower()
 
+    conn = {
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "timeout_s": timeout_s,
+    }
+    meta = {
+        "model": model,
+        "family": family,
+        "family_declared": bool(declared_family),
+        "same_family_judge": same_family,
+    }
+    return conn, meta
+
+
+def build_judge_client(s: Settings | None = None) -> tuple[LLMClient, dict]:
+    """Build the evaluation judge client and metadata from resolved config."""
+    conn, meta = resolve_judge_config(s)
     client = LLMClient.for_endpoint(
-        s.llm_base_url,
-        s.llm_api_key,
-        s.llm_model,
-        s.eval_judge_timeout_s or s.llm_timeout_s,
+        conn["base_url"],
+        conn["api_key"],
+        conn["model"],
+        conn["timeout_s"],
         temperature=0.0,
     )
-    family = s.eval_judge_family.strip() or s.llm_family
-    return client, {
-        "model": client.model_for("strong"),
-        "family": family,
-        "family_declared": bool(s.eval_judge_family.strip()),
-        "same_family_judge": True,
-    }
+    return client, meta

@@ -8,7 +8,7 @@ from pathlib import Path
 from app.core.config import Settings, get_settings
 from app.eval.generate import latest_by_id, read_jsonl
 from app.eval.stats import paired_bootstrap_ci
-from app.llm.client import build_judge_client
+from app.llm.client import resolve_judge_config
 
 
 def build_samples(run_rows: list[dict]) -> list[dict]:
@@ -42,18 +42,13 @@ def score(samples: list[dict], judge_settings: Settings | None = None) -> list[d
     from ragas.llms import LangchainLLMWrapper
     from ragas.metrics import Faithfulness, LLMContextPrecisionWithoutReference
 
-    s = judge_settings or get_settings()
-    base_url = s.eval_judge_base_url or s.llm_base_url
-    model = s.eval_judge_model or s.llm_model
-    api_key = s.eval_judge_api_key or s.llm_api_key or "ollama"
-    timeout_s = s.eval_judge_timeout_s or s.llm_timeout_s
-
+    conn, _ = resolve_judge_config(judge_settings or get_settings())
     chat = ChatOpenAI(
-        base_url=base_url,
-        api_key=api_key,
-        model=model,
+        base_url=conn["base_url"],
+        api_key=conn["api_key"],
+        model=conn["model"],
         temperature=0.0,
-        timeout=timeout_s,
+        timeout=conn["timeout_s"],
     )
     evaluator_llm = LangchainLLMWrapper(chat)
     ragas_samples = [
@@ -112,7 +107,7 @@ async def run_ragas_mode(run_id: str, runs_root: str = "evals/runs") -> dict:
         raise FileNotFoundError(f"No generation JSONL files found in {run_dir}")
 
     s = get_settings()
-    _, judge_meta = build_judge_client()
+    _, judge_meta = resolve_judge_config(s)
     if manifest is None:
         manifest = {"judge": judge_meta}
     else:
