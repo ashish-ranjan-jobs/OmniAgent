@@ -22,7 +22,9 @@ from openai import (
     APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     InternalServerError,
+    UnprocessableEntityError,
 )
 from tenacity import (
     retry,
@@ -62,6 +64,16 @@ class LLMResult:
     output_tokens: int = 0
 
 
+@dataclass
+class StreamInfo:
+    """Per-call stream metadata populated by LLMClient.stream()."""
+
+    model: str = ""
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    tokens_estimated: bool = False
+
+
 def parse_json(text: str) -> dict | list | None:
     """Tolerant JSON extraction: strips markdown fences, finds first JSON value."""
     cleaned = text.strip()
@@ -78,6 +90,21 @@ def parse_json(text: str) -> dict | list | None:
                 return json.loads(cleaned[s : e + 1])
             except json.JSONDecodeError:
                 continue
+    return None
+
+
+def coerce_bool(value: object) -> bool | None:
+    """Strict boolean parser: accepts bool, 0/1 int, or yes/no/true/false/1/0 strings."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in {"true", "yes", "1"}:
+            return True
+        if norm in {"false", "no", "0"}:
+            return False
     return None
 
 
@@ -117,8 +144,6 @@ class LLMClient:
         self._fallback_model = s.llm_fallback_model
         self._roles: dict[str, str] = {"fast": s.llm_fast_model, "strong": s.llm_model}
         self._temperature = temperature
-        self.last_stream_model: str | None = None
-        self.last_stream_usage: tuple[int, int] | None = None
         attempts = max(1, s.llm_max_retries + 1)
         self._chat = self._retried_chat(self._primary, attempts)
         self._fallback_chat = (
@@ -262,43 +287,63 @@ class LLMClient:
             return await client.chat.completions.create(
                 model=model,
                 messages=messages,
-                temperature=0.2,
+                temperature=self._temperature,
                 stream=True,
                 stream_options={"include_usage": True},
             )
-        except APIStatusError:
+        except (BadRequestError, UnprocessableEntityError):
             return await client.chat.completions.create(
                 model=model,
                 messages=messages,
-                temperature=0.2,
+                temperature=self._temperature,
                 stream=True,
             )
 
-    async def stream(self, role: Role, system: str, user: str):
-        """Yield text deltas; falls back only before the first token is sent."""
+    async def stream(
+        self,
+        role: Role,
+        system: str,
+        user: str,
+        *,
+        info: StreamInfo | None = None,
+    ):
+        """Yield text deltas; falls back only before the first token is sent.
+
+        Populates the caller-owned `info` object (never stored on `self`),
+        keeping concurrent streams on a shared LLMClient isolated.
+        """
         model = self.model_for(role)
-        self.last_stream_model = model
-        self.last_stream_usage = None
+        if info is not None:
+            info.model = model
+            info.input_tokens = None
+            info.output_tokens = None
+            info.tokens_estimated = False
 
         async def _iter_backend(client: object, used_model: str):
             sent_any = False
+            delta_count = 0
+            if info is not None:
+                info.model = used_model
             try:
                 response = await self._open_stream(client, used_model, system, user)
-                self.last_stream_model = used_model
                 async for event in response:
                     usage = getattr(event, "usage", None)
-                    if usage is not None:
-                        self.last_stream_usage = (
-                            getattr(usage, "prompt_tokens", 0) or 0,
-                            getattr(usage, "completion_tokens", 0) or 0,
-                        )
+                    if usage is not None and info is not None:
+                        info.input_tokens = getattr(usage, "prompt_tokens", 0) or 0
+                        info.output_tokens = getattr(usage, "completion_tokens", 0) or 0
+                        info.tokens_estimated = False
                     choices = getattr(event, "choices", None) or []
                     delta = choices[0].delta if choices else None
                     if delta is not None and delta.content:
                         sent_any = True
+                        delta_count += 1
                         yield delta.content
             except _STREAM_ERRORS as exc:
                 raise _StreamFailure(exc, sent_any=sent_any) from exc
+            if info is not None and info.output_tokens is None:
+                info.input_tokens = 0
+                info.output_tokens = delta_count
+                info.tokens_estimated = True
 
         try:
             async for token in _iter_backend(self._primary, model):
@@ -334,6 +379,9 @@ def build_judge_client() -> tuple[LLMClient, dict]:
 
     Falls back to the generator endpoint when EVAL_JUDGE_BASE_URL or
     EVAL_JUDGE_MODEL is empty, flagging same_family_judge=True.
+    When an endpoint is configured without EVAL_JUDGE_FAMILY, sets
+    same_family_judge=None (undeclared). If the judge model matches either
+    generator role model, sets same_family_judge=True regardless of family.
     """
     s = get_settings()
     if s.eval_judge_base_url and s.eval_judge_model:
@@ -344,20 +392,36 @@ def build_judge_client() -> tuple[LLMClient, dict]:
             s.eval_judge_timeout_s,
             temperature=0.0,
         )
-        family = s.eval_judge_family or "unknown"
-        same_family = family.strip().lower() == s.llm_family.strip().lower()
-    else:
-        client = LLMClient.for_endpoint(
-            s.llm_base_url,
-            s.llm_api_key,
-            s.llm_model,
-            s.eval_judge_timeout_s or s.llm_timeout_s,
-            temperature=0.0,
-        )
-        family = s.eval_judge_family or s.llm_family
-        same_family = True
+        declared_family = s.eval_judge_family.strip()
+        judge_model = s.eval_judge_model.strip()
+        same_model = judge_model in {s.llm_model.strip(), s.llm_fast_model.strip()}
+        if same_model:
+            family = declared_family or s.llm_family
+            same_family: bool | None = True
+        elif not declared_family:
+            family = "unknown"
+            same_family = None
+        else:
+            family = declared_family
+            same_family = family.lower() == s.llm_family.strip().lower()
+        return client, {
+            "model": client.model_for("strong"),
+            "family": family,
+            "family_declared": bool(declared_family),
+            "same_family_judge": same_family,
+        }
+
+    client = LLMClient.for_endpoint(
+        s.llm_base_url,
+        s.llm_api_key,
+        s.llm_model,
+        s.eval_judge_timeout_s or s.llm_timeout_s,
+        temperature=0.0,
+    )
+    family = s.eval_judge_family.strip() or s.llm_family
     return client, {
         "model": client.model_for("strong"),
         "family": family,
-        "same_family_judge": same_family,
+        "family_declared": bool(s.eval_judge_family.strip()),
+        "same_family_judge": True,
     }

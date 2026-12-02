@@ -9,12 +9,12 @@ from types import SimpleNamespace as NS
 import httpx
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, BadRequestError, InternalServerError
 
 from app.agents.graph import build_graph
 from app.api import routes
 from app.api.routes import ResearchRequest, research_stream
-from app.llm.client import LLMClient, LLMResult
+from app.llm.client import LLMClient, LLMResult, LLMUnavailableError, StreamInfo
 from app.retrieval.pipeline import Evidence
 
 PASS_ALL = (
@@ -51,10 +51,16 @@ def _conn_error() -> APIConnectionError:
     return APIConnectionError(request=httpx.Request("POST", "http://localhost/v1/chat/completions"))
 
 
-def _status_error(status: int = 400) -> APIStatusError:
+def _bad_request_error() -> BadRequestError:
     req = httpx.Request("POST", "http://localhost/v1/chat/completions")
-    resp = httpx.Response(status_code=status, request=req)
-    return APIStatusError("bad request", response=resp, body=None)
+    resp = httpx.Response(status_code=400, request=req)
+    return BadRequestError("bad request", response=resp, body=None)
+
+
+def _internal_server_error() -> InternalServerError:
+    req = httpx.Request("POST", "http://localhost/v1/chat/completions")
+    resp = httpx.Response(status_code=500, request=req)
+    return InternalServerError("server error", response=resp, body=None)
 
 
 class _FakeRetriever:
@@ -201,13 +207,13 @@ async def test_sse_stream_no_fallback_after_first_token(monkeypatch):
     assert events[-2][1]["code"] == "llm_unavailable"
 
 
-async def test_sse_stream_retries_without_stream_options_on_status_error():
+async def test_sse_stream_retries_without_stream_options_on_bad_request():
     calls = []
 
     async def create(**kwargs):
         calls.append(kwargs)
         if "stream_options" in kwargs:
-            raise _status_error(400)
+            raise _bad_request_error()
 
         async def gen():
             yield _delta("ok")
@@ -216,11 +222,72 @@ async def test_sse_stream_retries_without_stream_options_on_status_error():
 
     primary = NS(chat=NS(completions=NS(create=create)))
     llm = LLMClient(primary=primary, fallback=None)
-    tokens = [t async for t in llm.stream("strong", "sys", "usr")]
+    info = StreamInfo()
+    tokens = [t async for t in llm.stream("strong", "sys", "usr", info=info)]
     assert tokens == ["ok"]
     assert len(calls) == 2
     assert "stream_options" in calls[0]
     assert "stream_options" not in calls[1]
+    assert info.tokens_estimated is True
+    assert info.output_tokens == 1
+
+
+async def test_sse_stream_does_not_strip_stream_options_on_500():
+    calls = []
+
+    async def create(**kwargs):
+        calls.append(kwargs)
+        raise _internal_server_error()
+
+    primary = NS(chat=NS(completions=NS(create=create)))
+    llm = LLMClient(primary=primary, fallback=None)
+    with pytest.raises(LLMUnavailableError):
+        _ = [t async for t in llm.stream("strong", "sys", "usr")]
+    assert len(calls) == 1
+
+
+async def test_concurrent_streams_on_shared_client_do_not_clobber_stream_info():
+    async def primary_create(**kwargs):
+        user_msg = kwargs["messages"][1]["content"]
+        if user_msg == "req1":
+            async def gen1():
+                yield _delta("a")
+                await asyncio.sleep(0.02)
+                yield _delta("b")
+                yield _usage_chunk(100, 1)
+
+            return gen1()
+        raise _conn_error()
+
+    async def fallback_create(**kwargs):
+        async def gen2():
+            yield _delta("x")
+            await asyncio.sleep(0.005)
+            yield _delta("y")
+            yield _usage_chunk(200, 2)
+
+        return gen2()
+
+    primary = NS(chat=NS(completions=NS(create=primary_create)))
+    fallback = NS(chat=NS(completions=NS(create=fallback_create)))
+    llm = LLMClient(primary=primary, fallback=fallback)
+    llm._roles["strong"] = "primary-model"
+    llm._fallback_model = "fallback-model"
+
+    info1, info2 = StreamInfo(), StreamInfo()
+
+    async def run_one(user: str, info: StreamInfo) -> list[str]:
+        return [t async for t in llm.stream("strong", "sys", user, info=info)]
+
+    t1, t2 = await asyncio.gather(run_one("req1", info1), run_one("req2", info2))
+    assert t1 == ["a", "b"]
+    assert t2 == ["x", "y"]
+    assert info1.model == "primary-model"
+    assert (info1.input_tokens, info1.output_tokens) == (100, 1)
+    assert info1.tokens_estimated is False
+    assert info2.model == "fallback-model"
+    assert (info2.input_tokens, info2.output_tokens) == (200, 2)
+    assert info2.tokens_estimated is False
 
 
 async def test_sse_cancelled_error_emits_nothing(monkeypatch):

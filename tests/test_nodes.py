@@ -198,3 +198,27 @@ async def test_fact_checker_uses_strong_role():
         llm,
     )
     assert roles == ["strong"]
+
+
+async def test_fact_checker_string_false_and_uncoercible_fail_closed():
+    llm = FakeLLM(
+        fact=(
+            '{"verdicts": ['
+            '{"claim": "c1", "supported": "false", "evidence_ids": [1], "reason": "nope"}, '
+            '{"claim": "c2", "supported": "maybe", "evidence_ids": [1], "reason": "unclear"}'
+            "]}"
+        )
+    )
+    out = await fact_checker_node(
+        {
+            "refused": False,
+            "draft": "Draft [1].",
+            "evidence": [{"content": "c"}],
+            "trace": [],
+        },
+        llm,
+    )
+    assert out["verdicts"][0]["supported"] is False
+    assert out["verdicts"][1]["supported"] is False
+    assert "uncoercible" in out["verdicts"][1]["reason"].lower()
+    assert out["unsupported_claims"] == ["c1", "c2"]

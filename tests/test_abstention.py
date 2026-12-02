@@ -58,10 +58,15 @@ class _SynthLLM:
             )
         return LLMResult(text=self.synth_text, model="fake", latency_ms=1)
 
-    async def stream(self, role, system, user):
+    async def stream(self, role, system, user, *, info=None):
         self.calls.append("synthesizer_stream")
         for chunk in self.stream_chunks:
             yield chunk
+        if info is not None:
+            info.model = "fake"
+            info.input_tokens = 0
+            info.output_tokens = len(self.stream_chunks)
+            info.tokens_estimated = True
 
     def model_for(self, role):
         return "fake"
@@ -120,7 +125,13 @@ async def test_confidence_gate_dense_signal_path(_enable_abstain):
 
 @pytest.mark.parametrize(
     "sentinel",
-    ["INSUFFICIENT_CONTEXT", "insufficient_context.", "  Insufficient_Context! \n"],
+    [
+        "INSUFFICIENT_CONTEXT",
+        "insufficient_context.",
+        "  Insufficient_Context! \n",
+        "INSUFFICIENT_CONTEXT\n\nThe evidence does not mention X.",
+        "**INSUFFICIENT_CONTEXT**",
+    ],
 )
 async def test_model_abstention_sentinel_complete(sentinel):
     llm = _SynthLLM(synth_text=sentinel)
@@ -133,6 +144,18 @@ async def test_model_abstention_sentinel_complete(sentinel):
     assert res["answer"] == REFUSAL_MESSAGE
     assert res["citations"] == []
     assert "fact_checker" not in llm.calls
+
+
+async def test_normal_answer_with_space_insufficient_context_not_refused():
+    llm = _SynthLLM(synth_text="The system refuses when there is insufficient context [1].")
+    retriever = _RecordingRetriever(rerank_score=0.9)
+    graph = build_graph(llm, retriever, checkpointer=MemorySaver(), refusal_min_evidence=3)
+    res = await graph.ainvoke(initial_state("orig query"), {"configurable": {"thread_id": "s-ok"}})
+
+    assert res["refused"] is False
+    assert res["refusal_reason"] == ""
+    assert "insufficient context" in res["answer"].lower()
+    assert len(res["citations"]) == 3
 
 
 async def test_model_abstention_sentinel_streamed():

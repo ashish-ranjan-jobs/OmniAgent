@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import re
 import time
 
 from langgraph.config import get_stream_writer
@@ -10,7 +12,7 @@ from app.agents.prompts import SYNTHESIZER_SYSTEM
 from app.agents.state import OmniAgentState
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.llm.client import LLMClient
+from app.llm.client import LLMClient, StreamInfo
 
 log = get_logger(__name__)
 
@@ -22,8 +24,8 @@ REFUSAL_MESSAGE = (
 
 
 def _is_abstention_sentinel(text: str) -> bool:
-    cleaned = text.strip().strip(".,!?:;\"'`").strip().upper()
-    return cleaned == "INSUFFICIENT_CONTEXT"
+    cleaned = text.replace("*", "").replace("`", "")
+    return bool(re.search(r"\bINSUFFICIENT_CONTEXT\b", cleaned, re.IGNORECASE))
 
 
 async def synthesizer_node(
@@ -110,20 +112,25 @@ async def _stream_draft(llm: LLMClient, user: str) -> tuple[str, list[dict]]:
         writer = None
     start = time.perf_counter()
     parts: list[str] = []
-    async for token in llm.stream("strong", SYNTHESIZER_SYSTEM, user):
+    info = StreamInfo(model=llm.model_for("strong"))
+    accepts_info = "info" in inspect.signature(llm.stream).parameters
+    stream_iter = (
+        llm.stream("strong", SYNTHESIZER_SYSTEM, user, info=info)
+        if accepts_info
+        else llm.stream("strong", SYNTHESIZER_SYSTEM, user)
+    )
+    async for token in stream_iter:
         parts.append(token)
         if writer is not None:
             writer({"node": "synthesizer", "text": token})
-    used_model = getattr(llm, "last_stream_model", None) or llm.model_for("strong")
-    usage = getattr(llm, "last_stream_usage", None)
-    if usage is not None:
-        in_tok, out_tok = usage
+    used_model = info.model or llm.model_for("strong")
+    if info.output_tokens is not None and not info.tokens_estimated:
         entry: dict = {
             "node": "synthesizer",
             "model": used_model,
             "latency_ms": int((time.perf_counter() - start) * 1000),
-            "input_tokens": in_tok,
-            "output_tokens": out_tok,
+            "input_tokens": info.input_tokens or 0,
+            "output_tokens": info.output_tokens,
         }
     else:
         entry = {
@@ -131,7 +138,7 @@ async def _stream_draft(llm: LLMClient, user: str) -> tuple[str, list[dict]]:
             "model": used_model,
             "latency_ms": int((time.perf_counter() - start) * 1000),
             "input_tokens": 0,
-            "output_tokens": len(parts),
+            "output_tokens": info.output_tokens if info.output_tokens is not None else len(parts),
             "tokens_estimated": True,
         }
     return "".join(parts).strip(), [entry]
