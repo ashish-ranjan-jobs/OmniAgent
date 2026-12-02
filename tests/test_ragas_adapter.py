@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from app.eval.ragas_adapter import build_samples
+from app.eval.ragas_adapter import build_samples, run_ragas_mode
 
 
 def test_build_samples_filters_refused_unanswerable_and_errors():
@@ -57,8 +59,58 @@ def test_build_samples_filters_refused_unanswerable_and_errors():
     ]
 
 
-def test_ragas_score_importable_when_extra_installed():
-    pytest.importorskip("ragas")
-    from app.eval.ragas_adapter import score
+async def test_run_ragas_mode_records_judge_metadata(tmp_path, monkeypatch):
+    run_dir = tmp_path / "r1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "default.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q1",
+                "query": "what is rrf?",
+                "unanswerable": False,
+                "refused": False,
+                "error": None,
+                "answer": "RRF [1].",
+                "evidence": [{"content": "c"}],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
-    assert callable(score)
+    from app.eval import ragas_adapter
+
+    monkeypatch.setattr(
+        ragas_adapter,
+        "score",
+        lambda samples, s: [
+            {
+                "id": samples[0]["id"],
+                "user_input": samples[0]["user_input"],
+                "faithfulness": 1.0,
+                "context_precision": 1.0,
+            }
+        ],
+    )
+    payload = await run_ragas_mode("r1", runs_root=str(tmp_path))
+    assert "judge" in payload["manifest"]
+    assert "same_family_judge" in payload["manifest"]["judge"]
+
+
+def test_ragas_imports_smoke():
+    pytest.importorskip("ragas")
+    from ragas import EvaluationDataset, SingleTurnSample, evaluate
+    from ragas.llms import LangchainLLMWrapper
+    from ragas.metrics import Faithfulness, LLMContextPrecisionWithoutReference
+
+    assert all(
+        x is not None
+        for x in (
+            EvaluationDataset,
+            SingleTurnSample,
+            evaluate,
+            LangchainLLMWrapper,
+            Faithfulness,
+            LLMContextPrecisionWithoutReference,
+        )
+    )

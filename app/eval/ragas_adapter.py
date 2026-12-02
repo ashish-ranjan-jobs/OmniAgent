@@ -8,6 +8,7 @@ from pathlib import Path
 from app.core.config import Settings, get_settings
 from app.eval.generate import latest_by_id, read_jsonl
 from app.eval.stats import paired_bootstrap_ci
+from app.llm.client import build_judge_client
 
 
 def build_samples(run_rows: list[dict]) -> list[dict]:
@@ -111,6 +112,11 @@ async def run_ragas_mode(run_id: str, runs_root: str = "evals/runs") -> dict:
         raise FileNotFoundError(f"No generation JSONL files found in {run_dir}")
 
     s = get_settings()
+    _, judge_meta = build_judge_client()
+    if manifest is None:
+        manifest = {"judge": judge_meta}
+    else:
+        manifest = {**manifest, "judge": judge_meta}
     arms_out: dict[str, dict] = {}
     for gf in gen_files:
         arm = gf.stem
