@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import re
 import time
 
@@ -113,13 +112,7 @@ async def _stream_draft(llm: LLMClient, user: str) -> tuple[str, list[dict]]:
     start = time.perf_counter()
     parts: list[str] = []
     info = StreamInfo(model=llm.model_for("strong"))
-    accepts_info = "info" in inspect.signature(llm.stream).parameters
-    stream_iter = (
-        llm.stream("strong", SYNTHESIZER_SYSTEM, user, info=info)
-        if accepts_info
-        else llm.stream("strong", SYNTHESIZER_SYSTEM, user)
-    )
-    async for token in stream_iter:
+    async for token in llm.stream("strong", SYNTHESIZER_SYSTEM, user, info=info):
         parts.append(token)
         if writer is not None:
             writer({"node": "synthesizer", "text": token})
