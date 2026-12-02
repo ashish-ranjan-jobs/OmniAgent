@@ -40,10 +40,16 @@ class StreamingLLM:
             return LLMResult(text=self.fact, model="fake", latency_ms=1)
         return LLMResult(text="Draft [1].", model="fake", latency_ms=1)
 
-    async def stream(self, role, system, user):
+    async def stream(self, role, system, user, *, info=None):
         self.streamed = True
-        for token in ["Hel", "lo ", "world", "."]:
+        tokens = ["Hel", "lo ", "world", "."]
+        for token in tokens:
             yield token
+        if info is not None:
+            info.model = "fake"
+            info.input_tokens = 0
+            info.output_tokens = len(tokens)
+            info.tokens_estimated = True
 
     def model_for(self, role):
         return "fake"

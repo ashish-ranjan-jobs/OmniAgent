@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import time
 from contextlib import asynccontextmanager
 
@@ -55,7 +56,9 @@ def create_app() -> FastAPI:
         async def auth_middleware(request: Request, call_next):
             # Only protects /api/v1*; /health and /metrics stay open for ops.
             if request.url.path.startswith("/api/v1"):
-                if request.headers.get("X-API-Key") != settings.api_key:
+                if not hmac.compare_digest(
+                    request.headers.get("X-API-Key", ""), settings.api_key
+                ):
                     return JSONResponse(
                         status_code=401,
                         content={"detail": "Missing or invalid X-API-Key"},

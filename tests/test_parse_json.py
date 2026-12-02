@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from app.llm.client import parse_json
+import pytest
+
+from app.llm.client import coerce_bool, parse_json
 
 
 def test_plain_json():
@@ -17,3 +19,30 @@ def test_json_with_prose():
 
 def test_no_json_returns_none():
     assert parse_json("no json here at all") is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (True, True),
+        (False, False),
+        (1, True),
+        (0, False),
+        ("true", True),
+        ("TRUE", True),
+        (" yes ", True),
+        ("1", True),
+        ("false", False),
+        ("FALSE", False),
+        ("no", False),
+        ("0", False),
+        ("maybe", None),
+        ("", None),
+        (2, None),
+        (-1, None),
+        (None, None),
+        ([], None),
+    ],
+)
+def test_coerce_bool_table(raw, expected):
+    assert coerce_bool(raw) is expected

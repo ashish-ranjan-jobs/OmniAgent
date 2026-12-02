@@ -1,98 +1,143 @@
 # OmniAgent Evaluation Methodology
 
 Principle: numbers over adjectives. Every quality claim traces to an
-artefact in `evals/results/` (JSON + Markdown), reproducible with one command.
+artefact in `evals/results/` (JSON + Markdown) with an embedded run manifest,
+reproducible from the CLI.
 
-## Golden set
+## 1. Corpus v2 and Golden Set v2
 
-`evals/golden/queries.jsonl`: 57 questions over a 24-document corpus
-(12 target documents covering RAG/IR topics + 12 vocabulary-overlapping
-distractor documents: LoRA, quantization, attention, caching, tracing...).
-Questions cover every document, including the distractors, so retrieval
-must disambiguate vocabulary-overlapping neighbours. Each entry has
-`expected_docs` (document-level labels). Eight entries are **unanswerable**
-(topics absent from the corpus) to test the refusal path.
+- **Corpus v2 (48 documents)**: `data/sample_corpus/` (24 core RAG/IR/LLM docs)
+  plus `data/adversarial/` (24 vocabulary-overlapping distractor docs).
+  Ingest both directories idempotently with `make seed-eval`.
+- **Golden set v2 (`evals/golden/queries_v2.jsonl`)**: 254 labelled queries
+  (202 answerable + 52 unanswerable), including all 57 v1 queries (`source: "v1"`).
+  Every line conforms to:
+  - `id`: `"q0001"`..`"q0254"`
+  - `query`: question string
+  - `expected_docs`: list of `<stem>` filenames (empty for unanswerables)
+  - `unanswerable`: boolean
+  - `answer_hint`: verbatim substring from an expected doc (`null` for unanswerables)
+  - `absent_terms`: key terms verified absent from all 48 docs (unanswerables only)
+  - `category`: one of `factoid`, `definition`, `comparison`, `multi_doc`,
+    `identifier`, `paraphrase`, `near_miss_unanswerable`, `off_domain_unanswerable`
+  - `source`: `v1` or `v2`
+- Validated without DB/LLM via `tests/test_golden.py` (`app/eval/golden.py`).
 
-## Mode 1: retrieval ablation (deterministic, no LLM)
+## 2. Run files and Manifest
 
-`make ablation` runs three arms over the same questions:
+Generation and judging are decoupled so long runs are crash-safe and resumable:
 
-| arm | dense | bm25 | rerank |
-|---|---|---|---|
-| dense | x | | |
-| dense+bm25 | x | x | |
-| dense+bm25+rerank | x | x | x |
+- Generation appends one JSON line per item to `evals/runs/<run_id>/<arm>.jsonl`
+  immediately upon completion (recording `answer`, `refused`, `refusal_reason`,
+  `retrieval_confidence`, `evidence`, `self_verdicts`, `reflection_count`,
+  `llm_calls`, `tokens_in`, `tokens_out`, `latency_ms`, `error`).
+- `evals/runs/<run_id>/manifest.json` records: git SHA + dirty flag, UTC
+  timestamp, host (platform, CPU model/count, RAM), generator models +
+  `LLM_FAMILY`, judge model + `EVAL_JUDGE_FAMILY` + `same_family_judge`,
+  per-arm settings snapshot, golden file path + SHA-256, and corpus
+  fingerprint (document count, chunk count, SHA-256 over sorted chunk hashes).
+- Every report in `evals/results/<mode>_<stamp>.{json,md}` embeds this manifest.
 
-Metrics: recall@5 (labelled docs found in top-5), MRR (first relevant doc),
-p50 retrieval latency. Stage flags make the arms exact -- the same pipeline
-code runs with different toggles (`RetrievalStageFlags`).
+## 3. Independent Judge
 
-## Mode 2: RAG Triad (LLM-as-judge)
+Configured via `EVAL_JUDGE_BASE_URL`, `EVAL_JUDGE_MODEL`, `EVAL_JUDGE_API_KEY`,
+`EVAL_JUDGE_TIMEOUT_S`, and `EVAL_JUDGE_FAMILY` (compared against `LLM_FAMILY`).
+Judge calls use `temperature=0.0` and never route to the fallback backend.
 
-`.venv/bin/python -m app.eval.runner --mode triad`
+- **Recommendation**: use a judge from a different model family than the
+  generator (for example, `qwen2.5:7b` via Ollama, `qwen2.5:3b` on an 8 GB host,
+  or any hosted OpenAI-compatible model).
+- **Same-family fallback**: when `EVAL_JUDGE_*` is empty, judging falls back to
+  the generator endpoint and every report emits `same_family_judge: true` plus
+  a prominent warning banner.
+- **Metrics (answerable, non-refused items)**:
+  - `context_relevance`: 0/1 per passage.
+  - `groundedness_judge`: judge extracts claims and verifies each against the
+    numbered evidence (`TRIAD_GROUNDED`). Per-claim verdicts are saved for
+    agreement audits. `groundedness_self` (from the graph's fact-checker) is
+    reported only as a secondary column.
+  - `answer_relevance`: 0/1.
+- **Parse failures**: unparseable judge output gets one repair prompt; if still
+  unparseable, `judge_errors` records the failure and the item is excluded from
+  that metric (never defaulted to 0 or 1).
+- **Refusals**: an answerable item that was refused counts as `false_refusal`
+  (affects `answer_rate`, excluded from `groundedness_judge`). Unanswerable
+  items score `correct_refusal = refused`.
 
-- **Context relevance**: judge rates each retrieved passage 1/0 for answering
-  the question; score = mean.
-- **Groundedness**: per-claim verdicts from the graph's fact-checker (strict:
-  supported only if the evidence states it explicitly); score = supported
-  claims / total. **Hallucination rate = 1 - groundedness.**
-- **Answer relevance**: judge decides if the answer addresses the question.
-- **Refusal accuracy** (unanswerable items): a correct run refuses rather than
-  inventing.
+## 4. Paired Bootstrap & Proportions (`--mode reflection`)
 
-Judge = the same local backend (configurable via `EVAL_JUDGE_*` settings);
-judged items include the full graph run latency and reflection count.
+`--mode reflection` runs `reflection_off` (`MAX_REFLECTIONS=0`) and
+`reflection_on` (configured budget), or reuses an existing run via `--run <id>`.
 
-## Mode 3: reflection delta (groundedness, hallucination rate)
+- Primary inference uses the **paired set** (items with valid scores in both
+  arms): `n_paired`, exclusions by reason, mean OFF/ON, mean difference with
+  10,000-resample percentile bootstrap 95% CI (`stats.paired_bootstrap_ci`),
+  win/tie/loss counts, and a mechanical conclusion (`95% CI excludes 0` vs
+  `95% CI includes 0`).
+- `refusal_accuracy` and `answer_rate` per arm include Wilson 95% intervals.
+- Unpaired aggregates appear only under `unpaired — not for inference`.
 
-`make eval-reflection` (or `--mode reflection`) runs every golden item twice:
-once with `MAX_REFLECTIONS=0` (reflection off) and once with the configured
-budget (reflection on). Both arms are scored with the full triad; the report
-isolates the groundedness / hallucination-rate delta attributable to the
-cyclical reflection loop, plus answer/context relevance and refusal deltas.
+## 5. Abstention Curve (`--mode abstention-curve`)
 
-## Measured results (this deployment, 2 vCPU / 7.8 GB / no GPU)
+Retrieval-only sweep over golden v2 (no LLM calls): computes round-0
+`retrieval_confidence` (max cross-encoder score, or max `dense_similarity` if
+rerank is disabled), Mann-Whitney `AUROC`, the full `(threshold, answer_rate,
+refusal_accuracy)` curve, and recommends the highest `answer_rate` achieving
+`refusal_accuracy >= 0.8`.
 
-Retrieval ablation, 24-doc corpus, 12 answerable questions, top-8:
+## 6. Judge–Human Agreement (`--mode export-labels`, `--mode judge-agreement`)
 
-| arm | recall@5 | MRR | p50 latency |
-|---|---|---|---|
-| dense | 1.000 | 1.000 | 27.0 ms |
-| dense+bm25 (RRF) | 1.000 | 0.958 | 24.2 ms |
-| dense+bm25+rerank | 1.000 | 1.000 | 412.7 ms |
+Blind labelling protocol:
 
-Tight-budget run (top-3) shows the same shape (rerank p50 240 ms).
+1. Export a 50/50 stratified sample of claim verdicts:
+   `python -m app.eval.runner --mode export-labels --run <run_id> --n 100 --seed 0`
+   This writes `evals/human_labels/to_label_<run_id>.jsonl` (with
+   `human_supported: null` and **no** judge label) and `key_<run_id>.jsonl`.
+2. A human labeller fills in `human_supported` (`true`/`false`) without seeing
+   the key file.
+3. Score agreement:
+   `python -m app.eval.runner --mode judge-agreement --labels evals/human_labels/to_label_<run_id>.jsonl`
+   Refuses to run if any `human_supported` is `null`. Reports Cohen's κ,
+   bootstrap 95% CI, confusion matrix, and `PASS`/`FAIL` against `κ >= 0.6`.
 
-### Honest interpretation
+## 7. Optional RAGAS >= 0.2 Adapter
 
-On a 24-document corpus of topically distinct documents, **dense retrieval is
-at ceiling**: every arm finds every labelled document. Hybrid fusion adds no
-recall here, RRF's reshuffle costs MRR (1.000 -> 0.958), and the cross-encoder
-restores MRR to 1.000 at +388 ms p50. This mirrors published experience
-(Production-RAG's ablation notes the same near-ceiling behavior on small,
-well-separated corpora): **hybrid recall gains require a corpus with
-adversarial distractors and identifier-heavy queries.**
+Install the optional extra: `pip install -e ".[eval]"`. Run:
+`python -m app.eval.runner --mode ragas --run <run_id>`.
+Scores `Faithfulness` and `LLMContextPrecisionWithoutReference` against the
+configured judge endpoint (and computes paired bootstrap CIs when two arms are
+present). Core installs and CI do not require `ragas`.
 
-The value delivered here is the harness: exact arms, labelled metrics, and
-committed reports, so any future corpus/model change is measured, not vibes.
+## 8. Resuming Long Runs & Expected CPU Runtime
 
-## Extending the evidence (next runs)
+- Running 254 items × 2 arms on a CPU 3B model typically takes **tens of hours**.
+  Set `LLM_TIMEOUT_S=300` and resume interrupted runs with:
+  `python -m app.eval.runner --mode reflection --resume <run_id> --max-item-retries 2`
+- For smoke runs that exercise both answerable and unanswerable questions in
+  proportion, use `--sample` rather than `--limit`:
+  `python -m app.eval.runner --mode reflection --sample 12 --seed 0`
+  (`--limit` remains available for slicing the prefix). Both `--mode triad`
+  and `--mode reflection` restore `manifest["sample_ids"]` automatically on
+  `--resume`.
+- **Re-judging an existing run**: pass `--run <run_id>` with updated
+  `EVAL_JUDGE_*` settings (e.g. `python -m app.eval.runner --mode reflection --run <run_id>`).
+  Each judged row records its judge (`model`, `family`, `same_family_judge`),
+  rows scored by a different judge are re-scored automatically, mixed-judge
+  aggregation or label export is rejected, and `manifest.json` updates
+  `manifest["judge"]` to the latest judge while keeping the full sequence
+  (starting with `judge_history[0]` as the original judge) in `judge_history`.
+- **v2 status**: not yet measured (no Postgres/Ollama in this environment).
 
-1. Grow the corpus with adversarial near-duplicate distractor topics. A
-   staged batch of 24 such documents lives in `data/adversarial/` (deliberately
-   NOT ingested while a measurement run is in flight). After the current run:
-   `cp data/adversarial/*.md data/sample_corpus/ && make seed && make ablation` --
-   expect the sparse leg to contribute recall on identifier-heavy queries (exact
-   model names, parameter names). Then rerun `make eval-reflection` on the
-   larger corpus for a higher-N groundedness delta.
-2. On a GPU host: vLLM vs Ollama throughput/latency with hardware stated
-   (ADR-0005) -- no inference numbers are claimed until measured.
+## 9. Historical v1 Results (unpaired, self-judged)
 
-## Limitations
+Preserved for baseline comparison only — these v1 runs used a 24-doc corpus,
+unpaired aggregates, and self-graded fact-checker verdicts:
 
-- LLM-as-judge scores inherit judge-model bias; the judge prompts are strict
-  and versioned in code, and the judge model is configurable.
-- Document-level labels (not chunk-level) bound recall precision; acceptable
-  for this corpus size.
-- The triad uses the same local 3B model as judge and generator; a stronger
-  external judge is the upgrade path.
+- Retrieval ablation (`evals/results/ablation_20261010_093121.json`, top-8, n=12):
+  dense `recall@5=1.0, MRR=1.0, p50=27.0 ms`; dense+bm25 `recall@5=1.0, MRR=0.9583, p50=24.2 ms`;
+  dense+bm25+rerank `recall@5=1.0, MRR=1.0, p50=412.7 ms`. (Tight-budget top-3 run:
+  `evals/results/ablation_20261010_093232.json`, rerank `p50=240.5 ms`.)
+- Reflection v1 (`evals/results/reflection_20261011_152404.json`, 57 queries):
+  unpaired groundedness `0.732 -> 0.762` (delta `+0.030`), `refusal_accuracy=0.0`
+  (because the v1 refusal gate only counted chunks and retrieval always returned >= 5).
+  Re-analysing its 40 paired items yields mean difference `+0.039`, 95% CI `[-0.086, +0.161]`.

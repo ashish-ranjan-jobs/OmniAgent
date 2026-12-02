@@ -11,7 +11,7 @@ from app.agents.feedback import build_reflection_feedback
 from app.agents.prompts import FACT_CHECKER_SYSTEM
 from app.agents.state import OmniAgentState
 from app.core.logging import get_logger
-from app.llm.client import LLMClient, parse_json
+from app.llm.client import LLMClient, coerce_bool, parse_json
 
 log = get_logger(__name__)
 
@@ -42,7 +42,7 @@ async def fact_checker_node(state: OmniAgentState, llm: LLMClient) -> dict:
 
     trace_acc: list = []
     result = await llm.complete(
-        "fast",
+        "strong",
         FACT_CHECKER_SYSTEM,
         user,
         json_mode=True,
@@ -55,12 +55,21 @@ async def fact_checker_node(state: OmniAgentState, llm: LLMClient) -> dict:
     if isinstance(data, dict) and isinstance(data.get("verdicts"), list):
         for v in data["verdicts"]:
             if isinstance(v, dict) and v.get("claim"):
+                raw_sup = v.get("supported")
+                coerced = coerce_bool(raw_sup)
+                reason = str(v.get("reason", ""))[:300]
+                if coerced is None:
+                    supported = False
+                    note = f"uncoercible supported value {raw_sup!r} (fail closed)"
+                    reason = f"{note}; {reason}"[:300] if reason else note
+                else:
+                    supported = coerced
                 verdicts.append(
                     {
                         "claim": str(v["claim"])[:300],
-                        "supported": bool(v.get("supported")),
+                        "supported": supported,
                         "evidence_ids": _normalize_ids(v.get("evidence_ids")),
-                        "reason": str(v.get("reason", ""))[:300],
+                        "reason": reason,
                     }
                 )
 

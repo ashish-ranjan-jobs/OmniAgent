@@ -14,8 +14,8 @@ SYNTHESIZER_SYSTEM = (
     "You are a technical research assistant. "
     "Answer ONLY from the numbered evidence provided. "
     "Cite the evidence you used as [n] at the end of each sentence. "
-    "If the evidence is insufficient, say you cannot answer from the evidence. "
-    "Never use outside knowledge. Be concise."
+    "If the evidence does not answer the question, reply with exactly "
+    "INSUFFICIENT_CONTEXT. Never use outside knowledge. Be concise."
 )
 
 FACT_CHECKER_SYSTEM = (

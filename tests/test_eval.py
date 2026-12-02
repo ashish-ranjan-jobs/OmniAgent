@@ -9,7 +9,7 @@ def _scored(grounded=1.0, ctx=1.0, ans=1.0, refl=0):
     return {
         "query": "q",
         "context_relevance": ctx,
-        "groundedness": grounded,
+        "groundedness_judge": grounded,
         "answer_relevance": ans,
         "reflections": refl,
         "refused": False,
@@ -92,3 +92,21 @@ def test_aggregate_triad_error_items_excluded():
     assert agg["n_errors"] == 1
     assert agg["groundedness"] == 1.0
     assert agg["hallucination_rate"] == 0.0
+
+
+def test_aggregate_triad_empty_scored_is_none(tmp_path):
+    agg = aggregate_triad([])
+    assert agg["context_relevance"] is None
+    assert agg["groundedness"] is None
+    assert agg["answer_relevance"] is None
+    assert agg["hallucination_rate"] is None
+    assert agg["refusal_accuracy"] is None
+    _, md_path = write_reports(
+        "triad",
+        {"mode": "triad", "golden_items": 0, "aggregate": agg},
+        out_dir=str(tmp_path),
+    )
+    md = md_path.read_text(encoding="utf-8")
+    assert "- groundedness (judge): n/a" in md
+    assert "- groundedness (self): n/a" in md
+    assert "- hallucination rate (1 - groundedness): n/a" in md

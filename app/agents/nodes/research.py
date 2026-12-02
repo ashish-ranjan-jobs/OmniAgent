@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from app.agents.state import OmniAgentState
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.retrieval.pipeline import RetrievalPipeline
 
@@ -39,11 +40,42 @@ async def research_node(state: OmniAgentState, retriever: RetrievalPipeline) -> 
     fresh: dict[str, dict] = {}
     trace_entries: list[dict] = []
 
-    for subquery in state.get("subqueries") or [state["query"]]:
+    orig_query = state["query"]
+    subqueries = list(state.get("subqueries") or [orig_query])
+    is_round_0 = (
+        state.get("reflection_count", 0) == 0 and state.get("retrieval_confidence") is None
+    )
+    if is_round_0 and orig_query not in subqueries:
+        subqueries = [orig_query] + subqueries
+    subqueries = list(dict.fromkeys(subqueries))
+
+    retrieval_confidence = state.get("retrieval_confidence")
+    confidence_signal = state.get("confidence_signal") or ""
+
+    for subquery in subqueries:
         evidence, timings = await retriever.retrieve(subquery)
         trace_entries.append(
             {"node": "research", "subquery": subquery, "timings_ms": timings}
         )
+        if is_round_0 and subquery == orig_query:
+            rerank_vals = [
+                float(ev.scores["rerank"])
+                for ev in evidence
+                if (ev.scores or {}).get("rerank") is not None
+            ]
+            if rerank_vals:
+                confidence_signal = "rerank"
+                retrieval_confidence = max(rerank_vals)
+            elif evidence:
+                confidence_signal = "dense_similarity"
+                retrieval_confidence = max(
+                    float((ev.scores or {}).get("dense_similarity", 0.0)) for ev in evidence
+                )
+            else:
+                confidence_signal = (
+                    "rerank" if get_settings().rerank_enabled else "dense_similarity"
+                )
+                retrieval_confidence = None
         for ev in evidence:
             payload = asdict(ev)
             payload["subquery"] = subquery
@@ -68,5 +100,7 @@ async def research_node(state: OmniAgentState, retriever: RetrievalPipeline) -> 
     )
     return {
         "evidence": evidence_list,
+        "retrieval_confidence": retrieval_confidence,
+        "confidence_signal": confidence_signal,
         "trace": (state.get("trace") or []) + trace_entries,
     }

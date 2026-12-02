@@ -1,0 +1,5 @@
+.git
+.venv
+evals/runs
+__pycache__
+.env

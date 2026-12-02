@@ -17,5 +17,19 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Lint
         run: ruff check .
+      - name: Benchmark block up to date
+        run: PYTHONPATH=. python scripts/render_benchmarks.py --check
       - name: Unit tests (no backend required)
         run: pytest -m "not integration" -q
+
+  eval-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,eval]"
+      - name: RAGAS optional adapter tests
+        run: pytest tests/test_ragas_adapter.py -q

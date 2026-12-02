@@ -6,6 +6,8 @@ from app.agents.state import OmniAgentState
 
 
 def finalize_node(state: OmniAgentState) -> dict:
+    if state.get("refused"):
+        return {"answer": state.get("draft", ""), "citations": []}
     evidence = state.get("evidence") or []
     citations = [
         {
