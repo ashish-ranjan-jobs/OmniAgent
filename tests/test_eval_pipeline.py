@@ -10,13 +10,24 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.agents.graph import build_graph
 from app.core.config import get_settings
-from app.eval.generate import generate_arm
-from app.eval.judge import judge_arm
+from app.eval.generate import (
+    full_settings_snapshot,
+    generate_arm,
+    generate_paired_arms,
+    read_jsonl,
+)
+from app.eval.judge import (
+    _validate_answer,
+    _validate_context,
+    _validate_grounded,
+    judge_arm,
+)
 from app.eval.report import paired_reflection_summary, write_reports
 from app.eval.runner import (
     compute_abstention_curve,
     compute_judge_agreement,
     export_labels_for_run,
+    prepare_run_manifest,
 )
 from app.llm.client import LLMClient, LLMResult, LLMUnavailableError, build_judge_client
 from app.retrieval.pipeline import Evidence
@@ -321,3 +332,283 @@ def test_export_labels_and_judge_agreement(tmp_path):
     agr = compute_judge_agreement(to_label, key_path)
     assert agr["kappa"] == 1.0
     assert agr["status"] == "PASS"
+
+
+def test_judge_validators_string_booleans_and_context_length():
+    # M1: string "false" -> False; "maybe" -> None (invalid)
+    g_false = _validate_grounded({"claims": [{"claim": "a", "supported": "false"}]})
+    assert g_false == [{"claim": "a", "supported": False}]
+    assert _validate_grounded({"claims": [{"claim": "a", "supported": "maybe"}]}) is None
+
+    assert _validate_answer({"relevant": "false"}) is False
+    assert _validate_answer({"relevant": "maybe"}) is None
+
+    # M2: context relevance length validation
+    assert _validate_context({"relevance": [1]}, n_passages=3) is None
+    assert _validate_context({"relevance": [1, 0, 1, 1]}, n_passages=3) is None
+    assert _validate_context({"relevance": [1, "false", "yes"]}, n_passages=3) == [1, 0, 1]
+
+
+async def test_resume_recovers_items_that_exhausted_retries(tmp_path):
+    golden = [
+        {"id": "q1", "query": "first", "unanswerable": False},
+        {"id": "q2", "query": "second", "unanswerable": False},
+    ]
+
+    class AlwaysFailGraph:
+        async def ainvoke(self, *args, **kwargs):
+            raise LLMUnavailableError("outage")
+
+    rows1 = await generate_arm(
+        "reflection_off", golden, graph=AlwaysFailGraph(), run_dir=tmp_path, max_item_retries=2
+    )
+    assert all(r["error"] == "outage" for r in rows1)
+
+    class AlwaysSucceedGraph:
+        async def ainvoke(self, state, *args, **kwargs):
+            return {
+                "answer": f"ok:{state['query']}",
+                "refused": False,
+                "refusal_reason": "",
+                "retrieval_confidence": 0.9,
+                "evidence": [],
+                "verdicts": [],
+                "reflection_count": 0,
+                "trace": [],
+            }
+
+    rows2 = await generate_arm(
+        "reflection_off", golden, graph=AlwaysSucceedGraph(), run_dir=tmp_path, max_item_retries=2
+    )
+    assert all(r["error"] is None for r in rows2)
+    raw = read_jsonl(tmp_path / "reflection_off.jsonl")
+    for qid in ("q1", "q2"):
+        assert sum(1 for r in raw if r["id"] == qid and r["error"] is None) == 1
+
+
+async def test_generate_arm_catches_unexpected_runtime_error(tmp_path):
+    golden = [
+        {"id": "q1", "query": "boom", "unanswerable": False},
+        {"id": "q2", "query": "ok", "unanswerable": False},
+    ]
+
+    class BoomOnceGraph:
+        async def ainvoke(self, state, *args, **kwargs):
+            if state["query"] == "boom":
+                raise RuntimeError("node exploded")
+            return {"answer": "good", "trace": []}
+
+    rows = await generate_arm(
+        "default", golden, graph=BoomOnceGraph(), run_dir=tmp_path, max_item_retries=1
+    )
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["q1"]["error"] == "node exploded"
+    assert by_id["q1"]["error_type"] == "RuntimeError"
+    assert by_id["q2"]["error"] is None
+    assert by_id["q2"]["answer"] == "good"
+
+
+async def test_reflection_manifest_snapshot_and_resume_drift(tmp_path):
+    golden_file = tmp_path / "golden.jsonl"
+    golden_file.write_text('{"id":"q1","query":"q","unanswerable":false}\n', encoding="utf-8")
+    s = get_settings()
+    arms_snap = {
+        "reflection_off": full_settings_snapshot(s, max_reflections=0),
+        "reflection_on": full_settings_snapshot(s, max_reflections=s.max_reflections),
+    }
+    run_dir = tmp_path / "run1"
+    m = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap=arms_snap,
+        judge_meta={"model": "qwen", "family": "qwen", "same_family_judge": False},
+        is_resume=False,
+        interleaved=True,
+        include_corpus=False,
+    )
+    for arm_name, expected_r in (("reflection_off", 0), ("reflection_on", s.max_reflections)):
+        snap = m["arms"][arm_name]
+        for key in (
+            "abstain_enabled",
+            "abstain_min_rerank_score",
+            "rerank_enabled",
+            "retrieval_top_k",
+        ):
+            assert key in snap
+        assert snap["max_reflections"] == expected_r
+    assert m["interleaved"] is True
+
+    # Mutate golden file -> resume without --force-resume must fail non-zero
+    golden_file.write_text('{"id":"q1","query":"changed","unanswerable":false}\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match="Manifest drift detected"):
+        await prepare_run_manifest(
+            run_dir=run_dir,
+            golden_path=str(golden_file),
+            arms_snap=arms_snap,
+            judge_meta={"model": "qwen", "family": "qwen", "same_family_judge": False},
+            is_resume=True,
+            force_resume=False,
+            include_corpus=False,
+        )
+
+    # With force_resume=True -> records resume_overrides
+    resumed = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=str(golden_file),
+        arms_snap=arms_snap,
+        judge_meta={"model": "qwen", "family": "qwen", "same_family_judge": False},
+        is_resume=True,
+        force_resume=True,
+        include_corpus=False,
+    )
+    assert len(resumed["resume_overrides"]) == 1
+    assert "golden.sha256" in resumed["resume_overrides"][0]["diff"][0]
+
+
+async def test_generate_paired_arms_interleaves_per_item(tmp_path):
+    order: list[tuple[str, str]] = []
+
+    def make_graph(arm: str):
+        class RecGraph:
+            async def ainvoke(self, state, *args, **kwargs):
+                order.append((arm, state["query"]))
+                return {"answer": arm, "trace": []}
+
+        return RecGraph()
+
+    golden = [
+        {"id": "q1", "query": "first", "unanswerable": False},
+        {"id": "q2", "query": "second", "unanswerable": False},
+    ]
+    await generate_paired_arms(
+        [("reflection_off", make_graph("off")), ("reflection_on", make_graph("on"))],
+        golden,
+        run_dir=tmp_path,
+    )
+    assert order == [
+        ("off", "first"),
+        ("on", "first"),
+        ("off", "second"),
+        ("on", "second"),
+    ]
+
+
+def test_judge_family_undeclared_and_same_model_override(monkeypatch, tmp_path):
+    # Case 1: endpoint configured, EVAL_JUDGE_FAMILY empty -> same_family_judge is None + warning
+    get_settings.cache_clear()
+    monkeypatch.setenv("EVAL_JUDGE_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("EVAL_JUDGE_FAMILY", "")
+    monkeypatch.setenv("LLM_MODEL", "llama3.2:3b")
+    monkeypatch.setenv("LLM_FAMILY", "llama")
+    get_settings.cache_clear()
+    _, meta_undecl = build_judge_client()
+    assert meta_undecl["same_family_judge"] is None
+
+    _, md_path = write_reports(
+        "triad",
+        {
+            "mode": "triad",
+            "manifest": {"judge": meta_undecl, "generator": {}, "host": {}, "git": {}},
+            "aggregate": {"n_scored": 0, "n_unanswerable": 0, "n_errors": 0},
+        },
+        out_dir=str(tmp_path),
+    )
+    assert "judge family undeclared" in md_path.read_text(encoding="utf-8").lower()
+
+    # Case 2: judge model equals LLM_FAST_MODEL -> same_family_judge True even if family differs
+    get_settings.cache_clear()
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "llama3.2:3b")
+    monkeypatch.setenv("EVAL_JUDGE_FAMILY", "qwen")
+    monkeypatch.setenv("LLM_FAST_MODEL", "llama3.2:3b")
+    get_settings.cache_clear()
+    _, meta_same_model = build_judge_client()
+    assert meta_same_model["same_family_judge"] is True
+    get_settings.cache_clear()
+
+
+async def test_export_labels_short_stratum_meta_and_judge_terminal_skip(tmp_path):
+    run_id = "r2"
+    run_dir = tmp_path / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "default.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "q1",
+                        "query": "q1",
+                        "unanswerable": False,
+                        "refused": False,
+                        "answer": "ans",
+                        "evidence": [{"n": 1, "title": "d1", "content": "c1"}],
+                        "error": None,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "q2",
+                        "query": "q2",
+                        "unanswerable": False,
+                        "refused": False,
+                        "answer": "ans",
+                        "evidence": [],
+                        "error": None,
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "default.judged.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "q1",
+                        "query": "q1",
+                        "judge_claims": [{"claim": "c1", "supported": True}],
+                        "judge_errors": {},
+                        "error": None,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "q2",
+                        "query": "q2",
+                        "judge_errors": {"context_relevance": "no_evidence"},
+                        "error": None,
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # N1: requesting n=10 when only 1 positive and 0 negatives exist -> writes key_r2.meta.json
+    _, key_path = export_labels_for_run(
+        run_id, n=10, seed=0, runs_root=str(tmp_path / "runs"), out_dir=str(tmp_path / "labels")
+    )
+    meta_path = key_path.parent / f"key_{run_id}.meta.json"
+    assert meta_path.exists()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["actual_n"] == 1
+    assert meta["positive_count"] == 1
+    assert meta["negative_count"] == 0
+
+    # N2: judge_arm skips q2 whose only judge_error is terminal ("no_evidence")
+    class CountingJudge(_FakeJudgeLLM):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        async def complete(self, role, system, user, *, json_mode=False, trace=None, node=""):
+            self.calls += 1
+            return await super().complete(
+                role, system, user, json_mode=json_mode, trace=trace, node=node
+            )
+
+    cj = CountingJudge()
+    await judge_arm("default", run_dir, cj)
+    assert cj.calls == 0

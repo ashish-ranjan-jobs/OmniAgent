@@ -26,18 +26,27 @@ from app.agents.graph import build_graph
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.session import get_engine
-from app.eval.generate import build_manifest, generate_arm, latest_by_id, read_jsonl
-from app.eval.golden import load_golden
+from app.eval.generate import (
+    build_manifest,
+    check_manifest_drift,
+    full_settings_snapshot,
+    generate_arm,
+    generate_paired_arms,
+    latest_by_id,
+    read_jsonl,
+)
+from app.eval.golden import load_golden, stratified_sample
 from app.eval.judge import judge_arm
 from app.eval.report import (  # noqa: F401 - re-exported for tests/callers
     aggregate_triad,
     avg_reflections,
+    normalize_legacy_v1_rows,
     paired_reflection_summary,
     reflection_delta,
     write_reports,
 )
 from app.eval.stats import auroc, cohens_kappa
-from app.llm.client import LLMClient, build_judge_client
+from app.llm.client import LLMClient, build_judge_client, coerce_bool
 from app.retrieval.pipeline import RetrievalPipeline, RetrievalStageFlags
 
 log = get_logger(__name__)
@@ -222,6 +231,11 @@ def export_labels_for_run(
             item_id = str(row.get("id") or row.get("query"))
             evidence = ev_by_item.get((arm, item_id), [])
             for c_idx, c in enumerate(row.get("judge_claims") or []):
+                supported = coerce_bool(c.get("supported"))
+                if supported is None:
+                    raise ValueError(
+                        f"Invalid judge supported value for {arm}:{item_id}: {c.get('supported')!r}"
+                    )
                 entry = {
                     "item_id": f"{arm}:{item_id}:c{c_idx}",
                     "claim": c["claim"],
@@ -233,7 +247,7 @@ def export_labels_for_run(
                         }
                         for i, ev in enumerate(evidence, 1)
                     ],
-                    "supported": bool(c["supported"]),
+                    "supported": supported,
                 }
                 if entry["supported"]:
                     pos_pool.append(entry)
@@ -244,13 +258,30 @@ def export_labels_for_run(
     rng.shuffle(pos_pool)
     rng.shuffle(neg_pool)
     half = n // 2
-    selected = pos_pool[:half] + neg_pool[: n - half]
+    pos_sel = pos_pool[:half]
+    neg_sel = neg_pool[: n - half]
+    selected = pos_sel + neg_sel
     rng.shuffle(selected)
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     to_label_path = out / f"to_label_{run_id}.jsonl"
     key_path = out / f"key_{run_id}.jsonl"
+
+    meta = {
+        "run_id": run_id,
+        "requested_n": n,
+        "actual_n": len(selected),
+        "positive_count": len(pos_sel),
+        "negative_count": len(neg_sel),
+        "positive_available": len(pos_pool),
+        "negative_available": len(neg_pool),
+    }
+    if len(pos_sel) < half or len(neg_sel) < (n - half):
+        log.warning("export_labels_short_stratum", **meta)
+        (out / f"key_{run_id}.meta.json").write_text(
+            json.dumps(meta, indent=2), encoding="utf-8"
+        )
 
     with to_label_path.open("w", encoding="utf-8") as lf, key_path.open(
         "w", encoding="utf-8"
@@ -277,20 +308,34 @@ def compute_judge_agreement(labels_path: Path, key_path: Path, *, seed: int = 0)
     """Compute Cohen's kappa, bootstrap CI, confusion matrix, and PASS/FAIL."""
     label_rows = read_jsonl(labels_path)
     key_rows = read_jsonl(key_path)
-    key_map = {r["item_id"]: bool(r["judge_supported"]) for r in key_rows}
+    key_map: dict[str, bool] = {}
+    for r in key_rows:
+        coerced_key = coerce_bool(r.get("judge_supported"))
+        if coerced_key is None:
+            raise ValueError(
+                f"Invalid judge_supported value for {r.get('item_id')}: "
+                f"{r.get('judge_supported')!r}"
+            )
+        key_map[r["item_id"]] = coerced_key
 
     y_human: list[bool] = []
     y_judge: list[bool] = []
     for r in label_rows:
-        if r.get("human_supported") is None:
+        raw_h = r.get("human_supported")
+        if raw_h is None:
             raise ValueError(
                 f"Unlabelled item {r.get('item_id')}: human_supported is null. "
                 "Complete all labels before running judge-agreement."
             )
+        coerced_h = coerce_bool(raw_h)
+        if coerced_h is None:
+            raise ValueError(
+                f"Invalid human_supported value for {r.get('item_id')}: {raw_h!r}"
+            )
         iid = r["item_id"]
         if iid not in key_map:
             raise ValueError(f"Item {iid} missing from key file {key_path}")
-        y_human.append(bool(r["human_supported"]))
+        y_human.append(coerced_h)
         y_judge.append(key_map[iid])
 
     kappa = cohens_kappa(y_human, y_judge)
@@ -339,6 +384,52 @@ def _resolve_run_dir(run_arg: str | None, resume_arg: str | None) -> tuple[str, 
     return run_id, Path("evals/runs") / run_id
 
 
+async def prepare_run_manifest(
+    *,
+    run_dir: Path,
+    golden_path: str,
+    arms_snap: dict[str, dict],
+    judge_meta: dict,
+    is_resume: bool,
+    force_resume: bool = False,
+    interleaved: bool | None = None,
+    sample_ids: list[str] | None = None,
+    include_corpus: bool = True,
+) -> dict:
+    """Create or validate manifest.json; block resume on drift unless --force-resume."""
+    manifest_path = run_dir / "manifest.json"
+    current = await build_manifest(
+        golden_path=golden_path,
+        arms=arms_snap,
+        judge_meta=judge_meta,
+        include_corpus=include_corpus,
+        interleaved=interleaved,
+        sample_ids=sample_ids,
+    )
+    if manifest_path.exists():
+        stored = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if is_resume:
+            drifts = check_manifest_drift(stored, current)
+            if drifts:
+                diff_text = "\n  - ".join(drifts)
+                if not force_resume:
+                    raise SystemExit(
+                        f"Manifest drift detected on --resume (pass --force-resume to override):\n"
+                        f"  - {diff_text}"
+                    )
+                overrides = list(stored.get("resume_overrides") or [])
+                overrides.append(
+                    {"timestamp": datetime.now(UTC).isoformat(), "diff": drifts}
+                )
+                stored["resume_overrides"] = overrides
+                manifest_path.write_text(json.dumps(stored, indent=2), encoding="utf-8")
+        return stored
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(current, indent=2), encoding="utf-8")
+    return current
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description="OmniAgent evaluation runner")
     parser.add_argument(
@@ -355,8 +446,14 @@ async def main() -> None:
         default="ablation",
     )
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--sample", type=int, default=0, help="Stratified sample size")
     parser.add_argument("--run", default=None, help="Existing run_id to reuse/score")
     parser.add_argument("--resume", default=None, help="Run ID to resume generation/judging")
+    parser.add_argument(
+        "--force-resume",
+        action="store_true",
+        help="Allow --resume even if golden/corpus/settings drifted",
+    )
     parser.add_argument("--max-item-retries", type=int, default=2)
     parser.add_argument("--n", type=int, default=100, help="Sample size for export-labels")
     parser.add_argument("--seed", type=int, default=0)
@@ -389,11 +486,15 @@ async def main() -> None:
         return
 
     golden = load_golden(s.eval_golden_path)
-    if args.limit:
+    sample_ids: list[str] | None = None
+    if args.sample:
+        golden = stratified_sample(golden, args.sample, seed=args.seed)
+        sample_ids = [item.get("id") or item["query"] for item in golden]
+    elif args.limit:
         golden = golden[: args.limit]
 
     if args.mode == "ablation":
-        manifest = await build_manifest(golden_path=s.eval_golden_path)
+        manifest = await build_manifest(golden_path=s.eval_golden_path, sample_ids=sample_ids)
         ab = await run_ablation(golden)
         payload = {
             "mode": "ablation",
@@ -408,7 +509,7 @@ async def main() -> None:
         return
 
     if args.mode == "abstention-curve":
-        manifest = await build_manifest(golden_path=s.eval_golden_path)
+        manifest = await build_manifest(golden_path=s.eval_golden_path, sample_ids=sample_ids)
         curve_data = await run_abstention_curve(golden)
         payload = {"mode": "abstention-curve", "manifest": manifest, **curve_data}
         json_path, _ = write_reports("abstention-curve", payload)
@@ -441,23 +542,31 @@ async def main() -> None:
 
     run_id, run_dir = _resolve_run_dir(args.run, args.resume)
     judge_llm, judge_meta = build_judge_client()
-    manifest_path = run_dir / "manifest.json"
-    if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    else:
-        arms_snap = (
-            {
-                "reflection_off": {"max_reflections": 0},
-                "reflection_on": {"max_reflections": s.max_reflections},
-            }
-            if args.mode == "reflection"
-            else {"default": {"max_reflections": s.max_reflections}}
-        )
-        manifest = await build_manifest(
-            golden_path=s.eval_golden_path, arms=arms_snap, judge_meta=judge_meta
-        )
-        run_dir.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    arms_snap = (
+        {
+            "reflection_off": full_settings_snapshot(s, max_reflections=0),
+            "reflection_on": full_settings_snapshot(s, max_reflections=s.max_reflections),
+        }
+        if args.mode == "reflection"
+        else {"default": full_settings_snapshot(s)}
+    )
+    manifest = await prepare_run_manifest(
+        run_dir=run_dir,
+        golden_path=s.eval_golden_path,
+        arms_snap=arms_snap,
+        judge_meta=judge_meta,
+        is_resume=bool(args.resume),
+        force_resume=args.force_resume,
+        interleaved=(True if args.mode == "reflection" else None),
+        sample_ids=sample_ids,
+    )
+    if args.mode == "reflection" and manifest.get("sample_ids"):
+        id_set = set(manifest["sample_ids"])
+        golden = [
+            x
+            for x in load_golden(s.eval_golden_path)
+            if (x.get("id") or x["query"]) in id_set
+        ]
 
     gen_llm = LLMClient()
     retriever = RetrievalPipeline()
@@ -488,7 +597,7 @@ async def main() -> None:
         print(f"report: {json_path}")
         print(json.dumps(agg, indent=2))
     else:
-        # reflection
+        # reflection (interleaved per item)
         if not args.run:
             off_graph = build_graph(
                 gen_llm, retriever, checkpointer=MemorySaver(), max_reflections=0
@@ -499,17 +608,9 @@ async def main() -> None:
                 checkpointer=MemorySaver(),
                 max_reflections=s.max_reflections,
             )
-            await generate_arm(
-                "reflection_off",
+            await generate_paired_arms(
+                [("reflection_off", off_graph), ("reflection_on", on_graph)],
                 golden,
-                graph=off_graph,
-                run_dir=run_dir,
-                max_item_retries=args.max_item_retries,
-            )
-            await generate_arm(
-                "reflection_on",
-                golden,
-                graph=on_graph,
                 run_dir=run_dir,
                 max_item_retries=args.max_item_retries,
             )

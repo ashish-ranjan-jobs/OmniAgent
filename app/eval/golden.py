@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 from pathlib import Path
 
@@ -151,3 +152,37 @@ def validate_golden_v2(
             errors.append(f"doc {stem!r} has only {count} queries (need >= 3)")
 
     return errors
+
+
+def stratified_sample(golden: list[dict], n: int, seed: int = 0) -> list[dict]:
+    """Deterministically sample `n` items preserving answerable/unanswerable mix.
+
+    Guarantees at least 1 answerable and 1 unanswerable when n >= 2 and both
+    strata are non-empty.
+    """
+    if n <= 0 or n >= len(golden):
+        return list(golden)
+
+    ans = [x for x in golden if not x.get("unanswerable")]
+    unans = [x for x in golden if x.get("unanswerable")]
+    if not ans or not unans:
+        rng = random.Random(seed)
+        pool = list(golden)
+        rng.shuffle(pool)
+        return pool[:n]
+
+    n_unans = round(n * len(unans) / len(golden))
+    if n >= 2:
+        n_unans = max(1, min(len(unans), n - 1, n_unans))
+    else:
+        n_unans = min(len(unans), n_unans)
+    n_ans = min(len(ans), n - n_unans)
+
+    rng = random.Random(seed)
+    ans_pool = list(ans)
+    unans_pool = list(unans)
+    rng.shuffle(ans_pool)
+    rng.shuffle(unans_pool)
+    picked = ans_pool[:n_ans] + unans_pool[:n_unans]
+    rng.shuffle(picked)
+    return picked
